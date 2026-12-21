@@ -136,7 +136,7 @@ class StateTest(unittest.TestCase):
 
     def test_every_demo_scenario_builds(self):
         modes = {name: build_view(demo.scenario(name, NOW)[1], NOW)['mode'] for name in demo.SCENARIOS}
-        self.assertEqual(modes, {'idle': 'idle', 'running': 'running', 'blocked': 'blocked', 'question': 'blocked', 'ambient': 'blocked',
+        self.assertEqual(modes, {'team': 'running', 'plan': 'running', 'asks': 'done', 'idle': 'idle', 'running': 'running', 'blocked': 'blocked', 'question': 'blocked', 'ambient': 'blocked',
                                  'waiting': 'idle', 'done': 'done', 'failed': 'failed', 'multi': 'blocked'})
         agenda, usage = demo.extras('idle', NOW)
         started = lambda at: demo.scenario('running', at)[1][0]['started_at']
@@ -465,6 +465,135 @@ class HookTest(unittest.TestCase):
             self.assertEqual(self.hook.desktop_session('cli-1', Path(folder)), ('local_1', 'Sidebar name'))
             self.assertEqual(self.hook.desktop_session('cli-9', Path(folder)), (None, None))
 
+    def test_injected_blocks_never_become_the_task(self):
+        event = lambda prompt: {'hook_event_name': 'UserPromptSubmit', 'session_id': 's4', 'cwd': str(HERE), 'prompt': prompt}
+        reminder = '<system-reminder>\nThe user started this session without a folder.\n</system-reminder>'
+        self.assertEqual(self.hook.apply(event(reminder + '\ntidy the shelf'), None, NOW)['title'], 'tidy the shelf')
+        notice = '<side-sessions-event kind="turn">\nThe session "x" finished a turn.\n</side-sessions-event>\n' + reminder
+        running = self.hook.apply(event('tidy the shelf'), None, NOW)
+        self.assertEqual(self.hook.apply(event(notice), running, NOW + 9)['title'], 'tidy the shelf')
+        self.assertIsNone(self.hook.apply(event(notice), None, NOW)['title'])
+
+    def test_a_blocked_session_says_what_it_wants(self):
+        event = lambda name, **extra: dict({'hook_event_name': name, 'session_id': 's7', 'cwd': str(HERE)}, **extra)
+        running = self.hook.apply(event('UserPromptSubmit', prompt='Go'), None, NOW)
+        questions = {'questions': [{'question': 'Which color?'}, {'question': 'And the name?'}]}
+        self.assertEqual(self.hook.apply(event('PreToolUse', tool_name='AskUserQuestion', tool_input=questions), running, NOW + 1, answers=True)['reason'], 'Which color? (+1)')
+        self.assertEqual(self.hook.apply(event('PreToolUse', tool_name='AskUserQuestion', tool_input=questions), running, NOW + 1)['reason'], '@question')
+        wants = self.hook.apply(event('PermissionRequest', tool_name='Bash', tool_input={'command': 'rm -rf secret', 'description': 'Delete the build folder'}), running, NOW + 1)
+        self.assertEqual(wants['reason'], '@permission_for:Delete the build folder')
+        after = self.hook.apply(event('Notification', notification_type='permission_prompt', message='Claude needs your permission to use Bash'), wants, NOW + 2)
+        self.assertEqual(after['reason'], wants['reason'])
+
+    def test_plan_follows_the_agents_own_checklist(self):
+        event = lambda name, **extra: dict({'hook_event_name': name, 'session_id': 's5', 'cwd': str(HERE)}, **extra)
+        call = lambda record, **given: self.hook.apply(event('PreToolUse', tool_name='mcp__ccd_turn__update_plan', tool_input=given), record, NOW + 1)
+        states = lambda record: [step['s'] for step in record['plan']]
+        running = self.hook.apply(event('UserPromptSubmit', prompt='Go'), None, NOW)
+        self.assertIsNone(call(running, advance=True)['plan'])
+        planned = call(running, items=[{'content': 'a', 'status': 'in_progress'}, {'content': 'b', 'status': 'pending'}, {'content': 'c', 'status': 'pending'}, 'junk'])
+        self.assertEqual((states(planned), planned['detail']), (['now', 'next', 'next'], '@thinking'))
+        second = call(planned, advance=True)
+        self.assertEqual(states(second), ['done', 'now', 'next'])
+        self.assertEqual(states(call(second, done=[2], start=3)), ['done', 'done', 'now'])
+        self.assertEqual(states(call(second, start=3)), ['done', 'next', 'now'])
+        self.assertEqual(states(call(second, done=['x', 99, 0], start=True)), ['done', 'now', 'next'])
+        last = call(call(second, advance=True), advance=True)
+        self.assertEqual(states(last), ['done', 'done', 'now'])  # the turn's end closes the last step
+        self.assertEqual(states(self.hook.apply(event('Stop'), last, NOW + 5)), ['done', 'done', 'done'])
+        self.assertEqual(states(self.hook.apply(event('Stop', last_assistant_message='May I?'), last, NOW + 5)), ['done', 'done', 'now'])
+        self.assertIsNone(self.hook.apply(event('UserPromptSubmit', prompt='Something else'), last, NOW + 9)['plan'])
+        item = from_dropin(dict(planned, plan=[{'t': '/Users/x/secret y', 's': 'odd'}, 7]), NOW + 2)
+        self.assertEqual(item['plan'], [{'t': '[local] y', 's': 'next'}])
+
+    def test_the_closing_question_is_what_the_board_shows(self):
+        closing = self.hook.closing
+        self.assertEqual(closing('Done.\n\n**May I publish** [the page](http://x)?'), ('May I publish the page?', None))
+        self.assertEqual(closing('## All good\n\n- item\n```bash\nrm x?\n```'), (None, 'All good'))
+        self.assertEqual(closing('a ' * 150 + '. Go on?'), ('Go on?', None))
+        for nothing in (None, '', '```\nx\n```'):
+            self.assertEqual(closing(nothing), (None, None))
+        event = lambda name, **extra: dict({'hook_event_name': name, 'session_id': 's6', 'cwd': str(HERE)}, **extra)
+        running = self.hook.apply(event('UserPromptSubmit', prompt='Go'), None, NOW)
+        asked = self.hook.apply(event('Stop', last_assistant_message='May I?'), running, NOW + 5, answers=True)
+        silent = self.hook.apply(event('Stop', last_assistant_message='May I?'), running, NOW + 5)
+        self.assertEqual((silent['ask'], silent['said'], silent['awaiting']), (None, None, True))  # off unless config.json says "answers": true
+        self.assertEqual((asked['ask'], from_dropin(asked, NOW + 6)['ask']), ('May I?', 'May I?'))
+        self.assertIsNone(self.hook.apply(event('UserPromptSubmit', prompt='Yes'), asked, NOW + 9)['ask'])
+        busy = self.hook.apply(event('Stop', background_tasks=[{'type': 'subagent', 'status': 'running'}]), running, NOW + 5)
+        self.assertEqual((busy['state'], busy['awaiting']), ('running', False))
+        shell = self.hook.apply(event('Stop', background_tasks=[{'type': 'shell', 'status': 'running'}]), running, NOW + 5)
+        self.assertEqual((shell['state'], shell['awaiting']), ('done', True))
+        done = lambda sid, ended, ask: from_dropin({'agent': 'claude', 'session': sid, 'state': 'done', 'awaiting': True, 'ask': ask,
+                                                    'updated_at': NOW - ended, 'ended_at': NOW - ended}, NOW)
+        waiting = build_view([done('new', 600, None), done('old', 900, 'May I?')], NOW)['awaiting']
+        self.assertEqual([i['id'][-3:] for i in waiting], ['old', 'new'])  # a direct question comes first
+
+    def test_parallel_hooks_do_not_lose_the_plan(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as folder:
+            script = str(APP / 'hooks' / 'claude_code_hook.py')
+            env = dict(os.environ, TALLYBOARD_STATE_DIR=folder, HOME=folder)
+            def fire(name, **extra):
+                body = json.dumps(dict({'hook_event_name': name, 'session_id': 'par', 'cwd': folder}, **extra)).encode()
+                process = subprocess.Popen([sys.executable, script], stdin=subprocess.PIPE, env=env)
+                process.stdin.write(body); process.stdin.close()
+                return process
+            fire('UserPromptSubmit', prompt='Go').wait()
+            plan = {'items': [{'content': str(n), 'status': 'pending'} for n in range(12)]}
+            fire('PreToolUse', tool_name='mcp__ccd_turn__update_plan', tool_input=plan).wait()
+            calls = [fire('PreToolUse', tool_name='mcp__ccd_turn__update_plan', tool_input={'done': [n]}) for n in range(1, 9)]
+            calls += [fire('PreToolUse', tool_name='Bash', tool_input={}) for _ in range(4)]
+            for process in calls:
+                process.wait()
+            path = Path(folder) / 'agents.d' / 'claude--par.json'
+            self.assertEqual([s['s'] for s in json.loads(path.read_text())['plan']].count('done'), 8)
+            fire('Stop').wait()
+            row = json.loads((Path(folder) / 'turns.jsonl').read_text())
+            self.assertEqual((sorted(row), row['id']), (['e', 'id', 's'], 'par'))
+
+    def test_waiting_for_an_answer_is_not_work(self):
+        turn = self.hook.stretch
+        running = {'state': 'running', 'session': 'abc', 'started_at': NOW, 'active_since': NOW}
+        blocked = dict(running, state='blocked')
+        self.assertEqual(turn(running, blocked, NOW + 60), {'s': NOW, 'e': NOW + 60, 'id': 'abc', 'part': True})
+        resumed = dict(blocked, state='running')
+        self.assertIsNone(turn(blocked, resumed, NOW + 9000))
+        self.assertEqual(turn(resumed, dict(resumed, state='done'), NOW + 9100), {'s': NOW + 9000, 'e': NOW + 9100, 'id': 'abc'})
+        self.assertIsNone(turn(None, running, NOW))
+        self.assertIsNone(turn(running, running, NOW))
+
+    def test_day_line_merges_turns_and_counts_overlap_once(self):
+        import day
+        start = day.midnight(NOW)
+        now = start + 50000
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'turns.jsonl'
+            self.assertIsNone(day.view(path, now))
+            rows = [(start - 600, start + 600), (start + 1000, start + 2000), (start + 1500, start + 2500), (start - 900, start - 100), (now + 500, now + 900)]
+            path.write_text(''.join(json.dumps({'s': a, 'e': b, 'id': 'x'}) + '\n' for a, b in rows) + 'junk\n{"s": true, "e": 5}\n[]\n')
+            view = day.view(path, now, [{'agent': 'claude', 'state': 'running', 'started_at': now - 100}])
+            self.assertEqual((view['worked_s'], view['turns']), (600 + 1500 + 100, 3))
+            self.assertEqual(view['spans'], [[int(start), int(start + 600)], [int(start + 1000), int(start + 2500)], [int(now - 100), int(now)]])
+
+    def test_each_agent_gets_a_lane_and_hookless_turns_are_written_once(self):
+        import day
+        start = day.midnight(NOW)
+        now = start + 50000
+        item = lambda agent, a, b, **extra: dict({'id': 'dropin:%s:0123456789abcdef' % agent, 'source': 'dropin', 'agent': agent, 'state': 'done', 'started_at': a, 'ended_at': b}, **extra)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'turns.jsonl'
+            path.write_text(json.dumps({'s': start + 1000, 'e': start + 2000, 'id': 'x'}) + '\n')
+            items = [item('codex', start + 1500, start + 2500), item('gemini', None, start + 9), item('claude', start + 1, start + 2),
+                     item('chatgpt', now - 60, None, state='running')]
+            day.Recorder(path).note(items)
+            again = day.Recorder(path)  # a restart must not write the same turn twice
+            again.note(items); again.note(items)
+            self.assertEqual(len(path.read_text().splitlines()), 2)
+            view = day.view(path, now, items)
+            self.assertEqual([(lane['id'], lane['worked_s']) for lane in view['lanes']], [('claude', 1000), ('chatgpt', 1060)])
+            self.assertEqual((view['worked_s'], view['turns']), (1560, 2))
+
 
 class UsageTest(unittest.TestCase):
     SAMPLE = json.dumps([{'provider': 'claude', 'usage': {
@@ -500,6 +629,31 @@ class UsageTest(unittest.TestCase):
         self.assertIsNone(meter.view())
 
 
+    def test_other_agents_show_the_limit_closest_to_running_out(self):
+        import usage
+        codex = json.dumps([{'provider': 'codex', 'usage': {'primary': {'usedPercent': 7, 'windowMinutes': 300}, 'secondary': {'usedPercent': 19, 'windowMinutes': 10080}}}])
+        gemini = json.dumps([{'provider': 'antigravity', 'usage': {'primary': {'usedPercent': 90}, 'extraRateWindows': [
+            {'id': 'quota-gemini-weekly', 'window': {'usedPercent': 7.1, 'windowMinutes': 10080}}, {'id': 'quota-3p-weekly', 'window': {'usedPercent': 88, 'windowMinutes': 10080}}]}}])
+        self.assertEqual([(w['label'], w['used']) for w in (usage.tightest(codex, 'codex'), usage.tightest(gemini, 'antigravity'))], [('@u_week', 19), ('@u_week', 7)])
+        for junk in ('', '{}', '[{"provider":"codex","usage":3}]', '[{"provider":"gemini","error":{}}]'):
+            self.assertIsNone(usage.tightest(junk, 'codex'))
+        asked, now = [], [1000.0]
+
+        class Done:
+            returncode = 0
+            def __init__(self, out): self.stdout = out
+
+        def run(argv, **_):
+            asked.append(argv[2])
+            return Done({'claude': self.SAMPLE, 'codex': codex, 'antigravity': gemini}[argv[2]])
+        meter = usage.Usage(run=run, clock=lambda: now[0], others=[('codex', 'ChatGPT'), ('antigravity', 'Gemini')])
+        meter.cli = '/bin/echo'
+        for _ in range(3):
+            meter.refresh(); meter.refresh_others(); now[0] += 300
+        self.assertEqual((asked.count('claude'), asked.count('codex')), (3, 1))
+        self.assertEqual([(o['agent'], o['used']) for o in meter.view()['others']], [('ChatGPT', 19), ('Gemini', 7)])
+
+
 class CodexTest(unittest.TestCase):
     def make(self, folder, rows, logs):
         import codex, sqlite3
@@ -529,10 +683,118 @@ class CodexTest(unittest.TestCase):
             self.assertEqual((items['run']['state'], items['run']['started_at'], items['run']['agent']), ('running', NOW - 60, 'codex'))
             self.assertEqual((items['mine']['state'], items['mine']['awaiting'], items['mine']['ended_at']), ('done', True, NOW - 300))
             self.assertEqual((items['mine']['session_title'], items['mine']['project'], items['mine']['title']), ('Nome mine', 'proj-mine', 'Faça isso'))
-            self.assertFalse(items['mine']['touch'])
+            self.assertFalse(items['mine']['touch'])  # not a well-formed thread id: nothing to open
+            self.assertEqual(source.links, {})
         with tempfile.TemporaryDirectory() as empty:
             import codex
             self.assertEqual(codex.CodexSource(home=empty).read(NOW), [])
+
+    def test_closing_question_duration_and_automations(self):
+        import sqlite3
+        mine, timer = '01a0f1ef-5a5a-7000-8000-000000000001', '01a0f1ef-5a5a-7000-8000-000000000002'
+        log = json.dumps({'type': 'event_msg', 'payload': {'type': 'task_complete', 'started_at': NOW - 900, 'completed_at': NOW - 300,
+                                                           'last_agent_message': '**Done.** Fixed the copy.\n\nMay I publish?'}}) + '\n'
+        with tempfile.TemporaryDirectory() as folder:
+            source = self.make(folder, [(mine, 'vscode', 0, None), (timer, 'vscode', 0, None)], {mine: log, timer: log})
+            (Path(folder) / 'sqlite').mkdir()
+            link = sqlite3.connect(str(Path(folder) / 'sqlite' / 'codex.db'))
+            link.execute('create table automations (target_thread_id)')
+            link.executemany('insert into automations values (?)', [(timer,), (None,)])
+            link.commit(); link.close()
+            self.assertEqual([i['ask'] or i['said'] for i in source.read(NOW)], [None, None])  # replies stay unread unless asked for
+            source = type(source)(home=folder, answers=True)
+            items = {i['id'].split(':')[-1]: i for i in source.read(NOW)}
+            self.assertEqual((items[mine]['ask'], items[mine]['said'], items[mine]['duration_s'], items[mine]['awaiting']), ('May I publish?', None, 600, True))
+            self.assertEqual((items[timer]['awaiting'], items[timer]['quiet']), (False, True))  # a timer's result is nobody's turn
+            self.assertEqual(source.links[items[mine]['id']], ('codex://threads/' + mine,))
+
+    def test_closing_is_the_same_code_as_the_hook(self):
+        import inspect
+        import state
+        self.assertIn(inspect.getsource(state.closing), (APP / 'hooks' / 'claude_code_hook.py').read_text(encoding='utf-8'))
+
+
+class ChatGPTTest(unittest.TestCase):
+    A, B, C, D = ['6b29a6b8-fa10-8332-98a3-00000000000%d' % n for n in range(4)]
+
+    def make(self, folder, rows, active=()):
+        import chatgpt, sqlite3
+        home = Path(folder)
+        (home / 'sqlite').mkdir()
+        self.database = str(home / 'sqlite' / 'codex.db')
+        link = sqlite3.connect(self.database)
+        link.execute('create table local_thread_catalog (host_id, thread_id, display_title, source_updated_at, missing_candidate, chatgpt_async_status)')
+        link.execute('create table local_thread_catalog_hosts (host_id, host_kind)')
+        link.execute('create table active_chat_turns (thread_id, observed_at_ms)')
+        link.executemany('insert into local_thread_catalog_hosts values (?,?)', [('c', 'chatgpt'), ('local', 'local')])
+        link.executemany('insert into local_thread_catalog values (?,?,?,?,?,?)', rows)
+        link.executemany('insert into active_chat_turns values (?,?)', active)
+        link.commit(); link.close()
+        self.log = home / 'logs' / '2026' / '12' / '21' / 'a.log'
+        self.log.parent.mkdir(parents=True)
+        self.log.write_text('')
+        return chatgpt.ChatGPTSource(home=home, logs=home / 'logs')
+
+    def say(self, offset, event, thread, extra=''):
+        import time
+        stamp = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(NOW + offset))
+        with self.log.open('a') as handle:
+            handle.write('%s info [electron-message-handler] chatgpt_conversation_%s asyncStatus=3 conversationId=%s reason=x %s\n' % (stamp, event, thread, extra))
+        os.utime(str(self.log), (NOW, NOW))
+
+    def read(self, source, now):
+        return {i['id'].split(':')[-1]: i for i in source.read(now)}
+
+    def test_log_marks_a_turn_running_then_finished(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = self.make(folder, [('c', self.A, 'Itinerary', NOW - 400, 0, None), ('local', self.B, 'Codex', NOW - 400, 0, None), ('c', self.C, 'Gone', NOW - 400, 1, None)])
+            self.say(-200, 'refetch_completed', self.A, 'statusAfter=active-async-turn')
+            item = self.read(source, NOW)[self.A]
+            self.assertEqual((item['state'], item['agent_label'], item['session_title'], item['started_at'], item['touch']), ('running', 'ChatGPT', 'Itinerary', NOW - 200, True))
+            self.assertEqual(source.links[item['id']][-1], 'https://chatgpt.com/c/' + self.A)
+            with self.log.open('a') as handle:
+                handle.write('2026-11-27T')  # a line still being written is left for the next read
+            self.assertEqual(self.read(source, NOW + 3)[self.A]['state'], 'running')
+            self.log.write_text(self.log.read_text()[:-11])
+            self.say(60, 'refetch_completed', self.A, 'statusAfter=idle')
+            items = self.read(source, NOW + 65)
+            self.assertEqual(sorted(items), [self.A])
+            done = items[self.A]
+            self.assertEqual((done['state'], done['awaiting'], done['quiet'], done['duration_s'], done['ended_at']), ('done', True, False, 260, NOW + 60))
+
+    def test_the_apps_own_list_of_active_turns(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as folder:
+            source = self.make(folder, [('c', self.A, 'One', NOW - 30, 0, None)], [(self.A, (NOW - 20) * 1000), ('junk', NOW * 1000)])
+            self.assertEqual((self.read(source, NOW)[self.A]['state'], self.read(source, NOW + 3)[self.A]['started_at']), ('running', NOW - 20))
+            link = sqlite3.connect(self.database); link.execute('delete from active_chat_turns'); link.commit(); link.close()
+            done = self.read(source, NOW + 40)[self.A]
+            self.assertEqual((done['state'], done['ended_at'], done['duration_s']), ('done', NOW + 40, 60))
+
+    def test_unseen_changes_are_listed_quietly_and_old_signals_expire(self):
+        import chatgpt
+        with tempfile.TemporaryDirectory() as folder:
+            source = self.make(folder, [('c', self.A, 'Now', NOW - 20, 0, None), ('c', self.B, 'Before', NOW - 900, 0, None),
+                                        ('c', self.C, 'Research', NOW - 900, 0, 3), ('c', self.D, 'Yesterday', NOW - 8 * 3600, 0, 3)])
+            self.say(-10, 'update_ignored', self.D, 'updateType=messages')
+            items = self.read(source, NOW)
+            self.assertEqual(sorted(items), [self.B, self.C, self.D])  # A changed seconds ago: too soon to call it finished
+            self.assertEqual((items[self.B]['awaiting'], items[self.B]['quiet'], items[self.B]['duration_s']), (True, True, None))
+            self.assertEqual((items[self.C]['state'], items[self.D]['state']), ('running', 'running'))
+            later = self.read(source, NOW + chatgpt.STREAM_S)
+            self.assertEqual((later[self.D]['state'], later[self.D]['ended_at']), ('done', NOW - 10))
+            self.assertNotEqual((self.read(source, NOW + chatgpt.HOLD_S).get(self.C) or {}).get('state'), 'running')
+
+    def test_quiet_items_never_take_the_screen(self):
+        item = from_dropin({'agent': 'chatgpt', 'session': 'x', 'state': 'done', 'ended_at': NOW - 5, 'updated_at': NOW - 5, 'awaiting': True, 'quiet': True}, NOW)
+        view = build_view([item], NOW)
+        self.assertEqual((view['mode'], len(view['awaiting'])), ('idle', 1))
+
+    def test_nothing_installed_shows_nothing(self):
+        import chatgpt
+        with tempfile.TemporaryDirectory() as empty:
+            self.assertEqual(chatgpt.ChatGPTSource(home=empty, logs=Path(empty) / 'no').read(NOW), [])
+            self.assertFalse(chatgpt.enabled(Path(empty) / 'config.json'))
 
 
 class AgendaTest(unittest.TestCase):
@@ -572,6 +834,7 @@ class AntigravityTest(unittest.TestCase):
                 ('old', 'Velho', 'CASCADE_RUN_STATUS_IDLE', stamp(-9 * 3600), stamp(-9 * 3600), '[]', '', '', '', 0),
                 ('kid', 'Filho', 'CASCADE_RUN_STATUS_RUNNING', stamp(-5), stamp(-9), '[]', '', 'run', '', 0),
                 ('sub', 'Navegador', 'CASCADE_RUN_STATUS_RUNNING', stamp(-5), stamp(-9), '[]', '', '', 'browser', 0),
+                ('stuck', 'Travado', 'CASCADE_RUN_STATUS_RUNNING', stamp(-4 * 3600), stamp(-4 * 3600), '[]', '', '', '', 0),
                 ('dead', 'Morto', 'CASCADE_RUN_STATUS_RUNNING', stamp(-5), stamp(-9), '[]', '', '', '', 1)]
         with tempfile.TemporaryDirectory() as folder:
             link = sqlite3.connect(str(Path(folder) / 'conversation_summaries.db'))
@@ -584,6 +847,20 @@ class AntigravityTest(unittest.TestCase):
             self.assertEqual((items['run']['state'], items['run']['agent'], items['run']['project'], items['run']['session_title']), ('running', 'gemini', 'My App', 'Rodando'))
             self.assertEqual((items['wait']['state'], items['wait']['reason_kind']), ('blocked', 'input'))
             self.assertEqual((items['mine']['state'], items['mine']['awaiting'], items['mine']['ended_at']), ('done', True, float(int(NOW - 300))))
+
+            # Closed cleanly in write-ahead mode there are no side files, and mode=ro alone cannot open it.
+            real, tried = antigravity.AntigravitySource._query, []
+
+            def query(database, how):
+                tried.append(how)
+                if how == 'mode=ro':
+                    raise sqlite3.OperationalError('unable to open database file')
+                return real(database, how)
+            source._query = query
+            self.assertEqual((len(source.read(NOW)), tried), (3, ['mode=ro', 'immutable=1']))
+            (Path(folder) / 'conversation_summaries.db-wal').write_text('')
+            with self.assertRaises(sqlite3.OperationalError):
+                source.read(NOW)
 
             class Flaky:
                 calls = 0

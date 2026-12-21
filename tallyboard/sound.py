@@ -44,7 +44,7 @@ def needs(view):
     items = [view.get('focus')] + list(view.get('queue') or []) + list(view.get('recent') or []) + list(view.get('awaiting') or [])
     items = [item for item in items if isinstance(item, dict) and item.get('id')]
     return (set(i['id'] for i in items if i.get('state') == 'blocked'),
-            set(i['id'] for i in items if i.get('state') == 'done'))
+            set(i['id'] for i in items if i.get('state') == 'done' and not i.get('quiet')))
 
 
 def cue(previous, current):

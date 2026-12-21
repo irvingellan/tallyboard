@@ -56,6 +56,8 @@ test('the page escapes agent-supplied text and counts down a finished job', () =
   const html = fc.rowsHtml([{ state: 'running', agent_label: 'Claude', project: '<img onerror=x>', title: '"t"', started_at: 1 }], true);
   assert.equal(html.includes('<img'), false);
   assert.match(html, /&lt;img onerror=x&gt;/);
+  assert.equal(fc.planHtml([{ t: '<b>x', s: 'now' }]).includes('<b>x'), false);
+  assert.equal(fc.nextUpHtml({ events: [{ title: '<img>', start: 60 }] }, 0).includes('<img>'), false);
   assert.match(fc.agentsHtml([{ state: 'idle', label: 'Gemini', jobs: 0 }]), /s-idle.*ocioso.*Gemini/);
   assert.equal(fc.expireFraction({ focus: { ended_at: 100 }, focus_expires_at: 400 }, 250), 0.5);
   assert.equal(fc.expireFraction({ focus: { ended_at: 100 }, focus_expires_at: null }, 250), 0);
@@ -74,4 +76,47 @@ test('the page words server phrase codes in the chosen language and falls back t
   assert.equal(fc.setLang('pt-BR'), 'pt-BR');
   assert.equal(fc.say('@err_model:x-1'), 'Modelo x-1 não disponível nesta conta');
   assert.equal(fc.say('@week'), '');
+  for (const [lang, table] of Object.entries(fc.LANG)) assert.deepEqual(Object.keys(table).sort(), Object.keys(fc.LANG.en).sort(), lang);
+});
+
+test('the page shows the step in progress and its neighbours', () => {
+  const plan = 'done done now next next next'.split(' ').map((s, i) => ({ t: `step ${i + 1}`, s }));
+  assert.equal(fc.stepNow(plan).n, 3);
+  assert.equal(fc.stepNow([]), null);
+  const html = fc.planHtml(plan);
+  assert.equal(html.match(/class="ps/g).length, 4);
+  assert.match(html, /class="ps now"><b>3<\/b>step 3/);
+  assert.match(fc.rowsHtml([{ state: 'running', agent_label: 'Claude', plan, started_at: 1 }], true), /3 de 6 · step 3/);
+});
+
+test('the page names the conversation, never a made-up folder', () => {
+  assert.equal(fc.headline({ session_title: 'Tablet', title: 'pedido', agent_label: 'Claude' }), 'Tablet');
+  assert.equal(fc.headline({ title: 'pedido', project: 'scratch-2026-01-02-abc123', agent_label: 'Claude' }), 'pedido');
+  assert.equal(fc.headline({ project: 'scratch-2026-01-02-abc123', agent_label: 'Claude' }), 'Claude');
+});
+
+test('the page counts down to the next appointment only inside the hour', () => {
+  const at = min => fc.nextUpHtml({ events: [{ title: 'Entrevista', start: min * 60 }] }, 0);
+  assert.equal(at(61), '');
+  assert.match(at(25), /<b>em 25 min<\/b>Entrevista/);
+  assert.match(at(5), /class="now">em 5 min/);
+  assert.match(at(-2), /agora/);
+  assert.equal(at(-6), '');
+  assert.equal(fc.nextUpHtml(null, 0), '');
+  assert.equal(fc.dayHtml(null, null, 0), '');
+  assert.match(fc.dayHtml({ start: 0, spans: [[43200, 64800]] }, null, 64800000), /class="on" style="top:0.0vh;left:50.00%;width:25.00%"/);
+});
+
+test('the page draws one lane per agent and says who still has room', () => {
+  const lane = (label, a, b) => ({ label, worked_s: b - a, spans: [[a, b]] });
+  const day = { start: 0, worked_s: 7200, turns: 2, spans: [[0, 3600]], lanes: [lane('Claude', 0, 3600), lane('Gemini', 7200, 10800)] };
+  assert.match(fc.dayHtml(day, null, 64800000), /<em style="top:2.9vh;">Gemini<\/em>/);
+  assert.equal(fc.dayText(day), 'Trabalho de hoje: Claude 1 h 00 · Gemini 1 h 00');
+  const strip = (used, other) => fc.usageHtml({ windows: [{ label: '5 h', used }], others: [{ agent: 'ChatGPT', used: other }] }, 0);
+  assert.doesNotMatch(strip(50, 19), /free/);
+  assert.match(strip(85, 19), /class="ot free">ChatGPT<b>19%<\/b><i>com folga/);
+  assert.doesNotMatch(strip(85, 60), /free/);
+  const row = fc.rowsHtml([{ state: 'done', agent: 'chatgpt', agent_label: 'ChatGPT', session_title: 'Roteiro', ended_at: 1 }], false);
+  assert.match(row, /Roteiro<\/span><div class="rd">ChatGPT<\/div>/);
+  assert.equal(Object.keys(fc.needs({ focus: null, queue: [], recent: [], awaiting: [{ id: 'a', state: 'done', quiet: true }] }).done).length, 0);
 });

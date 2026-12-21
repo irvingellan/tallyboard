@@ -22,7 +22,9 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agenda  # noqa: E402
 import antigravity  # noqa: E402
+import chatgpt  # noqa: E402
 import codex  # noqa: E402
+import day  # noqa: E402
 import demo  # noqa: E402
 import sound  # noqa: E402
 import tablet  # noqa: E402
@@ -78,7 +80,7 @@ def build_id():
     digest = hashlib.sha256()
     for name, _ in ASSETS.values():
         digest.update((STATIC / name).read_bytes())
-    for name in ('server.py', 'sources.py', 'state.py', 'demo.py', 'tablet.py', 'sound.py', 'usage.py', 'codex.py', 'agenda.py', 'antigravity.py'):
+    for name in ('server.py', 'sources.py', 'state.py', 'demo.py', 'tablet.py', 'sound.py', 'usage.py', 'codex.py', 'agenda.py', 'antigravity.py', 'day.py', 'chatgpt.py'):
         digest.update((STATIC.parent / name).read_bytes())
     return digest.hexdigest()[:12]
 
@@ -93,25 +95,26 @@ class Console:
         self.memory = {}
         self.allow_demo = allow_demo
         self.allow_focus = allow_focus
-        self.opener = opener or (lambda url: subprocess.run(['/usr/bin/open', url], timeout=10, check=False))
+        self.opener = opener or (lambda *what: subprocess.run(['/usr/bin/open'] + list(what), timeout=10, check=False))
         self.tablet_seen = None  # monotonic time of the last LAN poll, for the tablet minder
         self.build = build_id()
         self.dismissed = {}  # item id -> the ended_at the person waved away; a new turn brings it back
         self.lock = threading.Lock()
+        self.recorder = day.Recorder(Path(config_path).parent / 'turns.jsonl') if config_path else None
 
     def focus(self, item_id):
         """Touch on the tablet: bring that session's window forward on this Mac.
 
-        The only thing this can do is open the desktop app on a session the
-        agent itself reported; the id never reaches a shell."""
+        The only thing this can do is open the agent's own desktop app, on a
+        session that agent itself reported; the id never reaches a shell."""
         if not self.allow_focus:
             return False
         self.collector.snapshot()
-        session = getattr(getattr(self.collector, 'dropin', None), 'links', {}).get(item_id)
-        if not session:
+        link = self.collector.link(item_id)
+        if not link:
             return False
         try:
-            self.opener('claude://claude.ai/epitaxy/' + session)
+            self.opener(*link)
         except (OSError, subprocess.SubprocessError):
             return False
         return True
@@ -141,10 +144,12 @@ class Console:
         config = load_config(self.config_path) if self.config_path else {}
         if demo_name:
             resolved, items = demo.scenario(demo_name, now)
-            view = build_view(items, now, dict(config, roster=['claude', 'codex', 'gemini'], available_agents=['claude', 'codex', 'gemini']), demo=resolved)
+            view = build_view(items, now, dict(config, roster=['claude', 'chatgpt', 'codex', 'gemini'], available_agents=['claude', 'chatgpt', 'codex', 'gemini']), demo=resolved)
         else:
             items = self.collector.snapshot()
             with self.lock:
+                if self.recorder:
+                    self.recorder.note(items)
                 live = set(item['id'] for item in items)
                 self.dismissed = {key: at for key, at in self.dismissed.items() if key in live}
                 items = [dict(item, awaiting=False) if item.get('awaiting') and self.dismissed.get(item['id']) == item['ended_at'] else item
@@ -157,9 +162,11 @@ class Console:
         meter = getattr(self, 'usage', None)
         if demo_name:
             view['agenda'], view['usage'] = demo.extras(demo_name, now)
+            view['day'] = demo.day(now)
         else:
             view['usage'] = meter.view() if meter else None
             view['agenda'] = agenda.view(Path(self.config_path).parent / 'agenda.json', now) if self.config_path else None
+            view['day'] = day.view(Path(self.config_path).parent / 'turns.jsonl', now, items) if self.config_path else None
         view['tz_offset_min'] = time.localtime(now).tm_gmtoff // 60
         if isinstance(config.get('brightness'), dict):
             view['brightness'] = config['brightness']
@@ -294,15 +301,22 @@ def main(argv=None):
     state_dir = Path(args.state_dir).expanduser()
     (state_dir / 'agents.d').mkdir(parents=True, exist_ok=True)
     config_path = state_dir / 'config.json'
-    collector = Collector(DropinSource(state_dir / 'agents.d', load_config(config_path)),
-                          extra=([codex.CodexSource(load_config(config_path))] if codex.enabled(config_path) else []) +
-                                ([antigravity.AntigravitySource(load_config(config_path))] if antigravity.enabled(config_path) else []))
+    settings = load_config(config_path)
+    extra = []
+    if chatgpt.enabled(config_path):
+        extra.append(chatgpt.ChatGPTSource(settings))
+    if codex.enabled(config_path):
+        extra.append(codex.CodexSource(settings, answers=codex.answers_enabled(config_path)))
+    if antigravity.enabled(config_path):
+        extra.append(antigravity.AntigravitySource(settings))
+    collector = Collector(DropinSource(state_dir / 'agents.d', settings), extra=extra)
     console = Console(collector, config_path, allow_demo=args.allow_demo, allow_focus=args.allow_focus)
     minder = tablet.load(config_path)
     if minder:
         tablet.Tablet(minder, console, args.port, state_dir).start()
     if usage.enabled(config_path):
-        console.usage = usage.Usage()
+        console.usage = usage.Usage(others=([('codex', 'ChatGPT')] if codex.enabled(config_path) or chatgpt.enabled(config_path) else []) +
+                                           ([('antigravity', 'Gemini')] if antigravity.enabled(config_path) else []))
         console.usage.start()
     chime = sound.load(config_path)
     console.chime = bool(chime and chime['where'] == 'tablet')

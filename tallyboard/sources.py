@@ -24,7 +24,7 @@ class DropinSource:
     def __init__(self, directory, config=None):
         self.directory = Path(directory)
         self.config = config or {}
-        self.links = {}  # item id -> desktop app session, for the touch-to-open action
+        self.links = {}  # item id -> arguments for macOS `open`, for the touch-to-open action
 
     def read(self, now=None):
         now = time.time() if now is None else now
@@ -48,7 +48,7 @@ class DropinSource:
             if item:
                 items.append(item)
                 if item['touch']:
-                    links[item['id']] = app_session(record)
+                    links[item['id']] = ('claude://claude.ai/epitaxy/' + app_session(record),)
         self.links = links
         return items
 
@@ -64,6 +64,14 @@ class Collector:
         self._lock = threading.Lock()
         self._at = None  # monotonic() may start near zero, so 0.0 is not "never"
         self._value = []
+
+    def link(self, item_id):
+        """What `open` needs to bring this item's own app forward, or None."""
+        for source in [self.dropin] + self.extra:
+            found = getattr(source, 'links', {}).get(item_id)
+            if found:
+                return found
+        return None
 
     def snapshot(self):
         """-> items"""

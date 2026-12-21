@@ -18,21 +18,25 @@
     <div id="idleAgenda"></div>
     <div id="idleLink"><i class="dot"></i><span id="idleLinkText">connecting</span></div>
   </div>
+  <div id="dayLine"><div id="dayText"></div><div id="dayBar"></div></div>
   <div id="idleWait"><div class="rh" data-t="s_turn">Your turn</div><div id="idleAwaiting"></div></div>
 </div>
 
 <div id="top">
   <span id="brand">Tallyboard</span>
   <span id="demoTag"></span>
-  <span id="topRight"><i class="dot" id="topDot"></i><span id="topLink"></span><span id="topClock"></span></span>
+  <span id="nextUp"></span>
+  <span id="topRight"><i class="dot" id="topDot"></i><span id="topClock"></span></span>
 </div>
 
 <div id="focus">
   <div id="fTag"><i class="sig"></i><span id="fTagText"></span><span id="fDetail"></span></div>
   <div id="scan"><i></i></div>
-  <div id="fAgent"></div>
-  <div id="fProject"></div>
+  <div id="fHead"></div>
+  <div id="fWho"></div>
   <div id="fTitle"></div>
+  <div id="fAsk"></div>
+  <div id="fPlan"></div>
   <div id="fReason"></div>
   <div id="fRaw"></div>
   <div id="fFoot">
@@ -44,10 +48,8 @@
 <div id="rail">
   <table id="counts"><tr>
     <td><b id="cActive">0</b><span data-t="s_active">active</span></td>
-    <td id="cWaitingCell"><b id="cWaiting">0</b><span data-t="s_waiting">waiting</span></td>
-  </tr><tr>
-    <td><b id="cDone">0</b><span data-t="s_done">done 24h</span></td>
-    <td><b id="cProjects">0</b><span data-t="s_projects">projects</span></td>
+    <td id="cWaitingCell"><b id="cWaiting">0</b><span data-t="s_turn">your turn</span></td>
+    <td><b id="cDay">0</b><span data-t="s_today">today</span></td>
   </tr></table>
   <div class="rh" data-t="s_agents">Agents</div>
   <div id="agents"></div>

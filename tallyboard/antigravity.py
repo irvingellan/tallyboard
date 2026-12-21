@@ -21,6 +21,7 @@ from state import from_dropin
 
 HOME = Path('~/.gemini/antigravity').expanduser()
 RECENT_S = 6 * 3600
+SILENT_S = 1800         # "running" with no change for this long is a run that died without saying so
 MAX_ROWS = 12
 RUNNING = ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_BUSY', 'CASCADE_RUN_STATUS_CANCELING')
 WAITING = 'CASCADE_RUN_STATUS_WAITING_FOR_USER'
@@ -59,6 +60,8 @@ def record_for(row, now):
     record = {'agent': 'gemini', 'session': ident, 'project': folder(uris), 'session_title': title or None,
               'updated_at': now, 'started_at': asked_at or touched}
     if status in RUNNING:
+        if now - touched > SILENT_S:
+            return None
         return dict(record, state='running')
     if status == WAITING:
         return dict(record, state='blocked', blocked_since=touched, reason_kind='input', reason='@agy_waiting')
@@ -70,12 +73,24 @@ def record_for(row, now):
 class AntigravitySource:
     def __init__(self, config=None, home=HOME):
         self.config, self.home = config or {}, Path(home)
+        self.links = {}
 
     def rows(self):
         database = self.home / 'conversation_summaries.db'
         if not database.exists():
             return []
-        link = sqlite3.connect('file:%s?mode=ro' % database, uri=True, timeout=1)
+        try:
+            return self._query(database, 'mode=ro')
+        except sqlite3.OperationalError:
+            # Closed cleanly, a write-ahead index has no side files and cannot be opened
+            # read-only. With no -wal file there is nothing pending: read the file as it is.
+            if Path(str(database) + '-wal').exists():
+                raise
+            return self._query(database, 'immutable=1')
+
+    @staticmethod
+    def _query(database, how):
+        link = sqlite3.connect('file:%s?%s' % (database, how), uri=True, timeout=1)
         try:
             return link.execute(
                 "select conversation_id, title, status, last_modified_time, last_user_input_time, workspace_uris, source "
@@ -87,7 +102,7 @@ class AntigravitySource:
     def read(self, now=None):
         """Raises sqlite3.Error when the index cannot be read, so the caller keeps its last answer."""
         now = time.time() if now is None else now
-        items = []
+        items, links = [], {}
         for row in self.rows():
             try:
                 record = record_for(row, now)
@@ -95,5 +110,8 @@ class AntigravitySource:
             except (ValueError, TypeError, OverflowError):
                 item = None
             if item:
+                item['touch'] = True
+                links[item['id']] = ('-b', 'com.google.antigravity')  # the app has no link to one conversation
                 items.append(item)
+        self.links = links
         return items

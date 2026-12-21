@@ -25,7 +25,7 @@ DEFAULTS = {
     'available_agents': ['claude'],  # agents with a wired source even while they have no work
 }
 
-AGENT_LABELS = {'claude': 'Claude', 'codex': 'Codex', 'gemini': 'Gemini'}
+AGENT_LABELS = {'claude': 'Claude', 'codex': 'Codex', 'chatgpt': 'ChatGPT', 'gemini': 'Gemini'}
 STATES = ('running', 'blocked', 'done', 'failed', 'interrupted')
 
 _CONTROL = re.compile(r'[\x00-\x1f\x7f]+')
@@ -155,12 +155,43 @@ def _item(**fields):
         'id': None, 'source': None, 'agent': 'agent', 'agent_label': 'Agent',
         'project': None, 'title': None, 'state': 'running', 'detail': None,
         'reason': None, 'reason_raw': None, 'reason_kind': None, 'started_at': None,
-        'session_title': None, 'awaiting': False, 'touch': False,
+        'session_title': None, 'awaiting': False, 'touch': False, 'quiet': False,
         'blocked_since': None, 'ended_at': None, 'duration_s': None,
+        'active_since': None, 'plan': None, 'ask': None, 'said': None,
         'branch': None, 'checks': None, 'files_changed': None,
     }
     item.update(fields)
     return item
+
+
+# Kept word for word in hooks/claude_code_hook.py, which is installed on its own.
+def closing(message):
+    """(question, headline) from the agent's last message: what it wants to know, or what it said first."""
+    text = re.sub(r'```.*?(?:```|$)', '', str(message or ''), flags=re.S)
+    lines = []
+    for line in text.splitlines():
+        line = re.sub(r'!?\[([^\]]*)\]\([^)]*\)', r'\1', line)
+        line = re.sub(r'[*`]+|^\s*(?:#+|>|[-•]|\d+[.)])\s+', '', line).strip()
+        if line and not line.startswith(('|', '---', '<')):
+            lines.append(line)
+    if not lines:
+        return None, None
+    if lines[-1].endswith('?'):
+        ask = lines[-1]
+        if len(ask) > 200:
+            ask = re.split(r'(?<=[.!?])\s+', ask)[-1]
+        return ask[:220], None
+    return None, lines[0][:220]
+
+
+def plan_steps(value):
+    """The agent's checklist, bounded and scrubbed like every other string."""
+    steps = []
+    for row in value[:12] if isinstance(value, list) else []:
+        text = clean(row.get('t'), 90) if isinstance(row, dict) else None
+        if text:
+            steps.append({'t': text, 's': row.get('s') if row.get('s') in ('done', 'now', 'next') else 'next'})
+    return steps or None
 
 
 _APP_SESSION = re.compile(r'^local_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
@@ -211,6 +242,8 @@ def from_dropin(record, now, config=None):
     )
     item['session_title'] = clean(record.get('session_title'), 60)
     item['touch'] = app_session(record) is not None
+    item['plan'] = plan_steps(record.get('plan'))
+    item['active_since'] = parse_time(record.get('active_since')) or started
     if state == 'blocked':
         item['blocked_since'] = parse_time(record.get('blocked_since')) or updated
         item['reason'] = clean(record.get('reason'), 220) or '@waiting'
@@ -219,6 +252,8 @@ def from_dropin(record, now, config=None):
         item['ended_at'] = parse_time(record.get('ended_at')) or updated
         item['detail'] = None
         item['awaiting'] = state == 'done' and record.get('awaiting') is True
+        item['quiet'] = record.get('quiet') is True
+        item['ask'], item['said'] = clean(record.get('ask'), 220), clean(record.get('said'), 220)
         if started is not None and item['ended_at'] >= started:
             item['duration_s'] = int(item['ended_at'] - started)
         if state == 'failed':
@@ -261,11 +296,12 @@ def build_view(items, now, config=None, demo=None, memory=None):
     items = [i for i in items if i]
     age = lambda i: now - (i['ended_at'] or now)
     blocked = sorted((i for i in items if i['state'] == 'blocked'), key=lambda i: i['blocked_since'] or now)
-    running = sorted((i for i in items if i['state'] == 'running'), key=lambda i: -(i['started_at'] or 0))
+    # Newest first, but an agent that says what it is doing beats one that only says "running".
+    running = sorted((i for i in items if i['state'] == 'running'), key=lambda i: (not (i.get('plan') or i.get('detail')), -(i['started_at'] or 0)))
     terminal = sorted((i for i in items if i['ended_at'] is not None and i['state'] not in ('blocked', 'running')),
                       key=lambda i: -i['ended_at'])
     failed = [i for i in terminal if i['state'] == 'failed' and age(i) < cfg['failed_ttl']]
-    done = [i for i in terminal if (i['state'] == 'done' and age(i) < cfg['done_ttl'])
+    done = [i for i in terminal if (i['state'] == 'done' and age(i) < cfg['done_ttl'] and not i.get('quiet'))
             or (i['state'] == 'interrupted' and age(i) < cfg['interrupted_ttl'])]
 
     mode, focus, expires = 'idle', None, None
@@ -284,6 +320,7 @@ def build_view(items, now, config=None, demo=None, memory=None):
     live = blocked + running
     # A session whose turn ended is not "finished": it is waiting for the person's next message.
     awaiting = [i for i in terminal if i.get('awaiting') and age(i) < cfg['awaiting_ttl'] and i is not focus]
+    awaiting.sort(key=lambda i: not i.get('ask'))  # a direct question first; newest first within each group
 
     # ACTION REQUIRED starts loud, then settles into an ambient amber so it can
     # sit on a desk for an hour. Any state change makes it loud again.

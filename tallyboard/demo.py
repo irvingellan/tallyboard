@@ -2,15 +2,21 @@
 
 Demo data never mixes with real sessions and is always labelled on screen.
 """
+import day as day_line
 from state import _item, agent_label, humanize_error
 
-SCENARIOS = ('idle', 'waiting', 'running', 'blocked', 'question', 'ambient', 'done', 'failed', 'multi')
+SCENARIOS = ('team', 'idle', 'waiting', 'running', 'plan', 'asks', 'blocked', 'question', 'ambient', 'done', 'failed', 'multi')
 CYCLE_SECONDS = 12
 
 
 def _job(agent, state, now, **fields):
     return _item(id='demo:%s:%s' % (agent, state), source='demo', agent=agent,
                  agent_label=agent_label(agent), state=state, **fields)
+
+
+PLAN = [{'t': t, 's': s} for t, s in (
+    ('Read how the cart computes its total', 'done'), ('Move the total to the server', 'done'), ('Update the page as items change', 'now'),
+    ('Run the checkout tests', 'next'), ('Write the release note', 'next'))]
 
 
 def scenario(name, now):
@@ -36,9 +42,9 @@ def scenario(name, now):
         "The 'example-model-1' model is not supported with this account.")
     waiting = [
         dict(_job('claude', 'done', now, project='bakery-site', title='reword the order button',
-                  started_at=now - 1300, ended_at=now - 720, duration_s=580), id='demo:w1', awaiting=True, session_title='Order button copy'),
+                  started_at=now - 1300, ended_at=now - 720, duration_s=580), id='demo:w1', ask='Should the button say “Order” or “Place order”?', awaiting=True, session_title='Order button copy'),
         dict(_job('codex', 'done', now, project='price-watcher', title='review the scraper design',
-                  started_at=now - 4000, ended_at=now - 3000, duration_s=1000), id='demo:w2', awaiting=True, session_title='Scraper design review'),
+                  started_at=now - 4000, ended_at=now - 3000, duration_s=1000), id='demo:w2', said='Review done: three things to fix in the scraper.', awaiting=True, session_title='Scraper design review'),
         dict(_job('gemini', 'done', now, project='recipe-notes', title='finish the recent recipes screen',
                   started_at=now - 9000, ended_at=now - 8200, duration_s=800), id='demo:w3', awaiting=True, session_title='Recent recipes screen'),
     ]
@@ -49,6 +55,16 @@ def scenario(name, now):
         'waiting': waiting,
         'ambient': [dict(blocked, started_at=now - 3100, blocked_since=now - 1560)],
         'done': [done], 'failed': [failed],
+        'plan': [dict(running, plan=PLAN)],
+        'asks': [dict(done, agent='claude', agent_label=agent_label('claude'), session_title='Pricing page', title='review the pricing page', touch=True,
+                      awaiting=True, ask='Can I publish the new pricing page now?')],
+        'team': [
+            dict(running, plan=PLAN),
+            _job('chatgpt', 'running', now, session_title='Weekend trip itinerary', started_at=now - 312),
+            _job('gemini', 'running', now, project='recipe-notes', session_title='Weekly menu planner', started_at=now - 1095),
+            dict(waiting[0]),
+            dict(_job('chatgpt', 'done', now, session_title='Compare internet plans', started_at=now - 3000, ended_at=now - 2400, duration_s=600), id='demo:t2', awaiting=True),
+        ],
         'multi': [
             blocked, running,
             _job('gemini', 'running', now, project='recipe-notes', session_title='Weekly menu planner',
@@ -57,6 +73,20 @@ def scenario(name, now):
         ] + waiting[:1],
     }[name]
     return name, items
+
+
+def day(now):
+    start = day_line.midnight(now)
+
+    def lane(name, label, hours):
+        spans = [[start + a * 3600, min(start + b * 3600, now)] for a, b in hours if start + a * 3600 < now]
+        return {'id': name, 'label': label, 'worked_s': int(sum(b - a for a, b in spans)), 'spans': spans}
+
+    lanes = [lane('claude', 'Claude', ((7.4, 8.1), (8.6, 10.2), (10.5, 10.8), (12.9, 14.6), (15.2, 15.5))),
+             lane('chatgpt', 'ChatGPT', ((9.1, 9.9), (11.4, 11.9), (14.2, 14.8))), lane('gemini', 'Gemini', ((10.0, 10.2), (13.5, 13.7)))]
+    lanes = [row for row in lanes if row['spans']]
+    spans = day_line.merge([span for row in lanes for span in row['spans']])
+    return {'start': start, 'turns': 23, 'worked_s': int(sum(b - a for a, b in spans)), 'spans': spans, 'lanes': lanes} if lanes else None
 
 
 def extras(name, now):
@@ -68,5 +98,6 @@ def extras(name, now):
                          {'title': 'Demo day rehearsal', 'start': now + 3 * 86400}]}
     usage = {'at': now, 'windows': [{'label': '@u_5h', 'used': 42, 'resets_at': now + 7800},
                                     {'label': '@u_week', 'used': 23, 'resets_at': now + 4 * 86400},
-                                    {'label': 'Fable', 'used': 81, 'resets_at': now + 4 * 86400}]}
+                                    {'label': 'Fable', 'used': 81, 'resets_at': now + 4 * 86400}],
+             'others': [{'agent': 'ChatGPT', 'label': '@u_week', 'used': 19, 'resets_at': None}, {'agent': 'Gemini', 'label': '@u_week', 'used': 7, 'resets_at': None}]}
     return agenda, usage

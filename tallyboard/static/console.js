@@ -18,11 +18,11 @@
       tag_question: 'Question for you', tag_permission: 'Asks permission',
       r_running: 'running', r_blocked: 'needs you', r_done: 'done', r_failed: 'failed', r_idle: 'idle', r_none: 'not set up',
       k_approval: 'Approval', k_input: 'Answer', k_recovery: 'Recovery',
-      c_duration: 'Duration', c_ended: 'Ended', c_started: 'Started', c_project: 'Project', c_request: 'Request', c_branch: 'Branch', c_checks: 'Checks', c_files: 'Files',
+      c_duration: 'Duration', c_ended: 'Ended', c_started: 'Started', c_request: 'Request', c_branch: 'Branch', c_checks: 'Checks', c_files: 'Files',
       l_running: 'running', l_waiting: 'waiting', l_duration: 'duration',
       failed: 'failed', interrupted: 'interrupted',
       lost: 'no connection to the computer · reconnecting', connecting: 'connecting', online: 'online',
-      s_active: 'active', s_waiting: 'waiting', s_done: 'done 24h', s_projects: 'projects', s_agents: 'Agents', s_queue: 'Also in progress', s_recent: 'Recent', s_turn: 'Your turn',
+      s_active: 'active', s_agents: 'Agents', s_queue: 'Also in progress', s_recent: 'Recent', s_turn: 'Your turn',
       thinking: 'Thinking', command: 'Running a command', editing: 'Editing {a}', editing_files: 'Editing files', reading: 'Reading {a}', reading_files: 'Reading files',
       searching: 'Searching', web: 'Searching the web', subagent: 'Handing off to a sub-agent', connector: 'Using a connector', using: 'Using {a}',
       browser: 'Using the browser', chrome: 'Using Chrome', computer: 'Using the computer',
@@ -30,7 +30,10 @@
       err_model: 'Model {a} is not available on this account', err_model_: 'Model not available on this account', err_auth: 'The agent could not sign in', err_limit: 'Usage limit reached',
       err_context: 'Too much context for the model', err_timeout: 'Timed out', err_network: 'Connection failed', err_denied: 'Permission denied by the environment',
       err_service: 'The model service is unavailable', err_unknown: 'Failed with no error detail', err_generic: 'The agent stopped with an error',
-      u_5h: '5 h', u_week: 'Week'
+      u_5h: '5 h', u_week: 'Week', u_free: 'has room',
+      asks: '{a} wants to know', step: '{a} of {b}', tap_answer: 'Tap here to answer on the computer', in_min: 'in {n} min', s_today: 'today',
+      day_all: 'Worked today: {a}', day_one: '{a} worked {b} today', turn_one: '1 reply', turn_many: '{n} replies',
+      subagents: 'Waiting for its sub-agents', permission_for: 'Asks permission: {a}'
     },
     'pt-BR': {
       week: ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'],
@@ -43,11 +46,11 @@
       tag_question: 'Pergunta para você', tag_permission: 'Pede permissão',
       r_running: 'executando', r_blocked: 'aguarda você', r_done: 'concluído', r_failed: 'falhou', r_idle: 'ocioso', r_none: 'sem fonte',
       k_approval: 'Aprovação', k_input: 'Resposta', k_recovery: 'Recuperação',
-      c_duration: 'Duração', c_ended: 'Terminou', c_started: 'Início', c_project: 'Projeto', c_request: 'Pedido', c_branch: 'Branch', c_checks: 'Checks', c_files: 'Arquivos',
+      c_duration: 'Duração', c_ended: 'Terminou', c_started: 'Início', c_request: 'Pedido', c_branch: 'Branch', c_checks: 'Checks', c_files: 'Arquivos',
       l_running: 'em execução', l_waiting: 'esperando', l_duration: 'duração',
       failed: 'falhou', interrupted: 'interrompido',
       lost: 'sem conexão com o computador · reconectando', connecting: 'conectando', online: 'online',
-      s_active: 'ativos', s_waiting: 'aguardando', s_done: 'concluídos 24h', s_projects: 'projetos', s_agents: 'Agentes', s_queue: 'Também em andamento', s_recent: 'Recentes', s_turn: 'Sua vez',
+      s_active: 'ativos', s_agents: 'Agentes', s_queue: 'Também em andamento', s_recent: 'Recentes', s_turn: 'Sua vez',
       thinking: 'Pensando', command: 'Rodando um comando', editing: 'Editando {a}', editing_files: 'Editando arquivos', reading: 'Lendo {a}', reading_files: 'Lendo arquivos',
       searching: 'Procurando', web: 'Pesquisando na web', subagent: 'Delegando a um subagente', connector: 'Usando um conector', using: 'Usando {a}',
       browser: 'Usando o navegador', chrome: 'Usando o Chrome', computer: 'Usando o computador',
@@ -55,7 +58,10 @@
       err_model: 'Modelo {a} não disponível nesta conta', err_model_: 'Modelo não disponível nesta conta', err_auth: 'Falha de autenticação do agente', err_limit: 'Limite de uso atingido',
       err_context: 'Contexto grande demais para o modelo', err_timeout: 'Tempo esgotado', err_network: 'Falha de conexão', err_denied: 'Permissão negada no ambiente',
       err_service: 'Serviço do modelo indisponível', err_unknown: 'Falhou sem detalhe de erro', err_generic: 'O agente parou com um erro',
-      u_5h: '5 h', u_week: 'Semana'
+      u_5h: '5 h', u_week: 'Semana', u_free: 'com folga',
+      asks: '{a} quer saber', step: '{a} de {b}', tap_answer: 'Toque aqui para responder no computador', in_min: 'em {n} min', s_today: 'hoje',
+      day_all: 'Trabalho de hoje: {a}', day_one: '{a} trabalhou {b} hoje', turn_one: '1 resposta', turn_many: '{n} respostas',
+      subagents: 'Esperando os subagentes', permission_for: 'Pede permissão: {a}'
     }
   };
   var L = LANG.en, langCode = 'en';
@@ -111,6 +117,8 @@
     return Math.floor(s / 3600) + ' h ' + pad(Math.floor((s % 3600) / 60));
   }
 
+  function shortHours(seconds) { var m = Math.floor(Math.max(0, seconds) / 60); return Math.floor(m / 60) + 'h' + pad(m % 60); }
+
   function checksText(checks) {
     if (!checks || !checks.total) return null;
     if (checks.failed) return fill(L.checks_failed, { a: checks.failed, b: checks.total });
@@ -126,7 +134,6 @@
     if (mode === 'failed') add(L.c_duration, item.duration_s != null ? duration(item.duration_s) : null);
     if (mode === 'done' && item.ended_at) add(L.c_ended, clock(item.ended_at * 1000 + tzMs));
     else if (item.started_at) add(L.c_started, clock(item.started_at * 1000 + tzMs));
-    if (item.session_title) add(L.c_project, item.project);
     if (mode === 'blocked') add(L.c_request, L['k_' + item.reason_kind] || null);
     add(L.c_branch, item.branch);
     add(L.c_checks, checks);
@@ -149,33 +156,68 @@
     return Math.max(0, Math.min(1, (end - nowS) / (end - f.ended_at)));
   }
 
-  function who(item) { return item.agent_label + (item.project ? ' · ' + item.project : ''); }
+  /* "scratch-2026-12-21-ab12cd" is a folder the app made up, not a name anyone knows. */
+  function projectName(item) { return item.project && !/^scratch-\d{4}-/.test(item.project) ? item.project : ''; }
+  function who(item) { return item.agent_label + (projectName(item) ? ' · ' + projectName(item) : ''); }
+
+  /* The big line answers "what is this about?": the conversation's own name,
+     else what the person asked for, else the project. */
+  function headline(item) { return item.session_title || item.title || item.summary || projectName(item) || item.agent_label; }
+
+  function stepNow(plan) {
+    var i, done = 0;
+    if (!plan || !plan.length) return null;
+    for (i = 0; i < plan.length; i++) if (plan[i].s === 'done') done++;
+    for (i = 0; i < plan.length; i++) if (plan[i].s === 'now') return { at: i, n: i + 1, of: plan.length, done: done, t: plan[i].t };
+    for (i = 0; i < plan.length; i++) if (plan[i].s !== 'done') return { at: i, n: i + 1, of: plan.length, done: done, t: plan[i].t };
+    return { at: plan.length - 1, n: plan.length, of: plan.length, done: done, t: plan[plan.length - 1].t };
+  }
+
+  /* One block per step, then the step in progress with its neighbours: never a list to read. */
+  function planHtml(plan) {
+    var step = stepNow(plan), html = '', i, from, to, w;
+    if (!step) return '';
+    w = 100 / plan.length;
+    html += '<div class="pb">';
+    for (i = 0; i < plan.length; i++) html += '<i class="' + esc(plan[i].s) + '" style="left:' + (i * w).toFixed(2) + '%;width:' + (w - 0.8).toFixed(2) + '%"></i>';
+    html += '</div>';
+    from = Math.max(0, Math.min(step.at - 1, plan.length - 4)); to = Math.min(plan.length, from + 4);
+    for (i = from; i < to; i++) {
+      html += '<div class="ps ' + esc(plan[i].s) + '"><b>' + (plan[i].s === 'done' ? '✓' : i + 1) + '</b>' + esc(plan[i].t) + '</div>';
+    }
+    return html;
+  }
 
   /* data-id marks what a finger can open on the Mac; only the server decides if it may. */
   function touchAttr(item) { return item.touch ? ' data-id="' + esc(item.id) + '"' : ''; }
 
   function agentsHtml(agents) {
-    var html = '', i, a;
+    var html = '', quiet = [], i, a;
     for (i = 0; i < agents.length; i++) {
       a = agents[i];
+      if (a.state === 'idle' && a.available !== false) { quiet.push(a.label); continue; }
       html += '<div class="ag s-' + esc(a.state) + '"><i class="dot"></i><span class="as">' + esc(a.available === false ? L.r_none : L['r_' + a.state] || a.state) +
         '</span><span class="an">' + esc(a.label) + (a.jobs > 1 ? ' ×' + a.jobs : '') + '</span>' +
         (a.state !== 'idle' && a.detail ? '<div class="ad">' + esc(say(a.detail)) + '</div>' : '') + '</div>';
     }
+    if (quiet.length) html += '<div class="ag s-idle"><i class="dot"></i>' + (quiet.length > 2 ? '' : '<span class="as">' + esc(L.r_idle) + '</span>') + '<span class="an">' + esc(quiet.join(', ')) + '</span></div>';
     return html;
   }
 
   function rowsHtml(items, live) {
-    var html = '', i, it, at, sub;
+    var html = '', i, it, at, sub, step;
     for (i = 0; i < items.length; i++) {
-      it = items[i];
+      it = items[i]; step = it.state === 'running' ? stepNow(it.plan) : null;
       at = live ? (it.state === 'blocked' ? it.blocked_since : it.started_at) : it.ended_at;
       sub = it.state === 'blocked' ? say(it.reason) : it.state === 'running' && it.detail ? say(it.detail) : it.title;
       if (it.state === 'failed') sub = L.failed + (sub ? ' · ' + sub : '');
       if (it.state === 'interrupted') sub = L.interrupted + (sub ? ' · ' + sub : '');
-      if (it.session_title && it.project) sub = it.project + (sub ? ' · ' + sub : '');
-      html += '<div class="row s-' + esc(it.state) + (it.state === 'blocked' && it.reason_kind === 'input' ? ' q' : '') + (it.awaiting ? ' aw' : '') + '"' + touchAttr(it) + (it.awaiting ? ' data-aw="' + esc(it.id) + '"' : '') + '><i class="dot"></i><span class="rt" data-live="' + (live ? 1 : 0) +
-        '" data-at="' + (at || '') + '"></span><span class="rn">' + esc(it.session_title || who(it)) + '</span>' +
+      if (step) sub = fill(L.step, { a: step.n, b: step.of }) + ' · ' + step.t;
+      else if (it.ask || it.said) sub = it.ask || it.said;
+      else if (it.session_title && projectName(it)) sub = projectName(it) + (sub ? ' · ' + sub : '');
+      if (it.agent !== 'claude' && it.agent_label && (it.session_title || !projectName(it))) sub = it.agent_label + (sub ? ' · ' + sub : '');
+      html += '<div class="row s-' + esc(it.state) + (it.state === 'blocked' && it.reason_kind === 'input' ? ' q' : '') + (it.awaiting ? ' aw' : '') + (it.ask ? ' ask' : '') + '"' + touchAttr(it) + (it.awaiting ? ' data-aw="' + esc(it.id) + '"' : '') + '><i class="dot"></i><span class="rt" data-live="' + (live ? 1 : 0) +
+        '" data-at="' + (at || '') + '"></span><span class="rn">' + esc(it.session_title || (projectName(it) ? who(it) : headline(it))) + '</span>' +
         (sub ? '<div class="rd">' + esc(sub) + '</div>' : '') + '</div>';
     }
     return html;
@@ -207,7 +249,7 @@
     var out = { blocked: {}, done: {} }, lists = [[v.focus], v.queue, v.recent, v.awaiting || []], i, j, it;
     for (i = 0; i < lists.length; i++) for (j = 0; j < lists[i].length; j++) {
       it = lists[i][j];
-      if (it && it.id && (it.state === 'blocked' || it.state === 'done')) out[it.state][it.id] = 1;
+      if (it && it.id && !it.quiet && (it.state === 'blocked' || it.state === 'done')) out[it.state][it.id] = 1;
     }
     return out;
   }
@@ -219,21 +261,31 @@
     return null;
   }
 
-  /* Plan usage, straight from the Mac: "5 h 50% · 18:10". Amber from 80%, red from 95%. */
+  /* Plan usage, straight from the Mac: "5 h 50% · 18:10". Amber from 80%, red from 95%.
+     The other agents get one number each, and turn green when Claude is nearly out and they are not. */
   function usageHtml(usage, tz) {
-    var html = '', i, w, cls;
+    var html = '', i, w, cls, tight = false, others;
     if (!usage || !Array.isArray(usage.windows)) return '';
     for (i = 0; i < usage.windows.length && i < 3; i++) {
       w = usage.windows[i];
       if (!w || typeof w.used !== 'number' || !isFinite(w.used)) continue;
       cls = w.used >= 95 ? 'top' : w.used >= 80 ? 'hi' : '';
+      tight = tight || !!cls;
       html += '<span class="' + cls + '">' + esc(say(w.label)) + '<b>' + Math.round(w.used) + '%</b>' +
         (i === 0 && typeof w.resets_at === 'number' && isFinite(w.resets_at) ? '<i>' + esc(L.until) + ' ' + clock((w.resets_at + 30) * 1000 + tz) + '</i>' : '') + '</span>';
+    }
+    others = Array.isArray(usage.others) ? usage.others : [];
+    if (html && others.length) html = '<em>Claude</em>' + html;
+    for (i = 0; i < others.length && i < 3; i++) {
+      w = others[i];
+      if (!w || typeof w.used !== 'number' || !isFinite(w.used)) continue;
+      cls = w.used >= 95 ? 'top' : w.used >= 80 ? 'hi' : tight && w.used < 50 ? 'free' : '';
+      html += '<span class="ot ' + cls + '">' + esc(w.agent) + '<b>' + Math.round(w.used) + '%</b>' + (cls === 'free' ? '<i>' + esc(L.u_free) + '</i>' : '') + '</span>';
     }
     return html;
   }
 
-  /* Next appointments under the idle clock: "hoje 11:00  Entrevista". Amber inside the hour. */
+  /* Next appointments under the idle clock: "today 11:00  Interview". Amber inside the hour. */
   function whenLabel(startS, nowMs, tz) {
     var at = new Date(startS * 1000 + tz), today = new Date(nowMs + tz);
     var days = Math.round((Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()) -
@@ -241,13 +293,63 @@
     var day = days === 0 ? L.today : days === 1 ? L.tomorrow : L.days[at.getUTCDay()] + ' ' + at.getUTCDate();
     return day + ' ' + clock(startS * 1000 + tz);
   }
+  /* "em 12 min" is something you can feel; "11:00" is not. Only inside the last hour. */
+  function untilLabel(startS, nowMs) {
+    var min = Math.ceil((startS * 1000 - nowMs) / 60000);
+    return min > 60 ? '' : min > 0 ? fill(L.in_min, { n: min }) : L.now;
+  }
+  /* The next appointment while an agent is on screen, when there is no idle clock to say it. */
+  function nextUpHtml(agenda, nowMs) {
+    var i, e, left;
+    if (!agenda || !Array.isArray(agenda.events)) return '';
+    for (i = 0; i < agenda.events.length; i++) {
+      e = agenda.events[i];
+      if (!e || typeof e.start !== 'number' || !isFinite(e.start) || typeof e.title !== 'string') continue;
+      left = e.start * 1000 - nowMs;
+      if (left > 3600000 || left < -300000) continue;
+      return '<b' + (left < 600000 ? ' class="now"' : '') + '>' + untilLabel(e.start, nowMs) + '</b>' + esc(e.title);
+    }
+    return '';
+  }
+
+  /* The day as one line per agent: blue where it was working, amber where you have an appointment. */
+  function dayHtml(day, agenda, nowMs) {
+    var html = '', i, j, a, b, top, spans, nowS = nowMs / 1000, lanes, events = agenda && Array.isArray(agenda.events) ? agenda.events : [];
+    if (!day || !Array.isArray(day.spans) || typeof day.start !== 'number' || !isFinite(day.start)) return '';
+    function at(s) { return Math.max(0, Math.min(100, (s - day.start) / 864)); }
+    lanes = Array.isArray(day.lanes) && day.lanes.length > 1 ? day.lanes.slice(0, 3) : [{ spans: day.spans }];
+    for (j = 0; j < lanes.length; j++) {
+      top = 'top:' + (j * 2.9).toFixed(1) + 'vh;'; spans = Array.isArray(lanes[j].spans) ? lanes[j].spans : [];
+      html += '<i class="all" style="' + top + '"></i><i class="past" style="' + top + 'width:' + at(nowS).toFixed(2) + '%"></i>';
+      if (lanes[j].label) html += '<em style="' + top + '">' + esc(lanes[j].label) + '</em>';
+      for (i = 0; i < spans.length; i++) {
+        a = at(spans[i][0]); b = at(spans[i][1]);
+        if (isFinite(a) && isFinite(b)) html += '<i class="on" style="' + top + 'left:' + a.toFixed(2) + '%;width:' + Math.max(0.25, b - a).toFixed(2) + '%"></i>';
+      }
+    }
+    for (i = 0; i < 24; i += 3) html += '<span style="left:' + at(day.start + i * 3600).toFixed(2) + '%">' + pad(i) + '</span>';
+    for (i = 0; i < events.length; i++) {
+      if (events[i] && events[i].start > nowS && events[i].start < day.start + 86400) html += '<i class="ev" style="left:' + at(events[i].start).toFixed(2) + '%"></i>';
+    }
+    return html + '<i class="nw" style="left:' + at(nowS).toFixed(2) + '%"></i>';
+  }
+  function dayText(day) {
+    var parts = [], i, lanes = day && Array.isArray(day.lanes) ? day.lanes : [];
+    if (!day || typeof day.worked_s !== 'number' || !isFinite(day.worked_s)) return '';
+    if (lanes.length > 1) {
+      for (i = 0; i < lanes.length && i < 3; i++) parts.push(lanes[i].label + ' ' + duration(lanes[i].worked_s));
+      return fill(L.day_all, { a: parts.join(' · ') });
+    }
+    return fill(L.day_one, { a: lanes.length ? lanes[0].label : 'Claude', b: duration(day.worked_s) }) + (day.turns ? ' · ' + fill(day.turns === 1 ? L.turn_one : L.turn_many, { n: day.turns }) : '');
+  }
+
   function agendaHtml(agenda, nowMs, tz) {
     var html = '', i, e;
     if (!agenda || !Array.isArray(agenda.events)) return '';
     for (i = 0; i < agenda.events.length && i < 3; i++) {
       e = agenda.events[i];
       if (!e || typeof e.start !== 'number' || !isFinite(e.start) || typeof e.title !== 'string') continue;
-      html += '<div' + (e.start * 1000 - nowMs < 3600000 ? ' class="soon"' : '') + '><b>' + esc(whenLabel(e.start, nowMs, tz)) + '</b>' + esc(e.title) + '</div>';
+      html += '<div' + (e.start * 1000 - nowMs < 3600000 ? ' class="soon"' : '') + '><b>' + esc(untilLabel(e.start, nowMs) || whenLabel(e.start, nowMs, tz)) + '</b>' + esc(e.title) + '</div>';
     }
     return html;
   }
@@ -276,7 +378,8 @@
 
   var api = {
     validView: validView, pad: pad, esc: esc, clock: clock, dateLine: dateLine, timer: timer, ago: ago, duration: duration,
-    checksText: checksText, isNight: isNight, cue: cue, needs: needs, usageHtml: usageHtml, agendaHtml: agendaHtml, whenLabel: whenLabel, setLang: setLang, say: say, metaCells: metaCells, focusClock: focusClock,
+    checksText: checksText, isNight: isNight, cue: cue, needs: needs, usageHtml: usageHtml, agendaHtml: agendaHtml, whenLabel: whenLabel, setLang: setLang, LANG: LANG, say: say, metaCells: metaCells, focusClock: focusClock,
+    headline: headline, stepNow: stepNow, planHtml: planHtml, nextUpHtml: nextUpHtml, dayHtml: dayHtml, dayText: dayText, untilLabel: untilLabel,
     expireFraction: expireFraction, agentsHtml: agentsHtml, rowsHtml: rowsHtml
   };
   root.Tallyboard = api;
@@ -284,10 +387,10 @@
   if (typeof document === 'undefined') return;
 
   /* ------------------------------------------------------------------ DOM */
-  var el = {}, ids = ['idleClock', 'idleDate', 'idleLinkText', 'drift', 'topLink', 'topClock', 'demoTag', 'fTagText', 'fDetail', 'usage', 'idleAgenda',
-    'fAgent', 'fProject', 'fTitle', 'fReason', 'fRaw', 'fTime', 'fTimeLabel', 'fMeta', 'cActive', 'cWaiting', 'cWaitingCell', 'cDone',
-    'cProjects', 'agents', 'queue', 'queueHead', 'recent', 'recentHead', 'expireBar', 'rail', 'brand', 'awaiting', 'awaitHead',
-    'idleAwaiting', 'focus'];
+  var el = {}, ids = ['idleClock', 'idleDate', 'idleLinkText', 'drift', 'topClock', 'demoTag', 'fTagText', 'fDetail', 'usage', 'idleAgenda',
+    'fHead', 'fWho', 'fTitle', 'fAsk', 'fPlan', 'nextUp', 'dayLine', 'dayText', 'dayBar', 'fReason', 'fRaw', 'fTime', 'fTimeLabel', 'fMeta', 'cActive', 'cWaiting', 'cWaitingCell', 'cDay',
+    'agents', 'queue', 'queueHead', 'recent', 'recentHead', 'expireBar', 'rail', 'brand', 'awaiting', 'awaitHead',
+    'idleAwaiting', 'focus', 'idle'];
   var view = null, rev = null, build = null, offsetMs = 0, tzMs = 0, lastOk = 0, failures = 0, lost = false;
   function localTime() { return root.performance && typeof root.performance.now === 'function' ? root.performance.now() : Date.now(); }
   var loadedAt = localTime(), driftMinute = -1, lastBrightness = null, bodyClass = '', xhr = null;
@@ -311,9 +414,10 @@
 
   function paintBody() {
     var mode = lost || !view ? 'idle' : view.mode;
-    var cls = 'm-' + (mode === 'blocked' && view.alert === 'ambient' ? 'wait' : mode) + (lost ? ' lost' : '') + 
+    var cls = 'm-' + (mode === 'blocked' && view.alert === 'ambient' ? 'wait' : mode) + (lost ? ' lost' : '') +
       (view && view.demo ? ' demo' : '') + (isNight(nowMs() + tzMs) ? ' night' : '') + (view && !lost && view.awaiting && view.awaiting.length ? ' has-wait' : '') +
-      (mode === 'blocked' && view.focus && view.focus.reason_kind === 'input' ? ' k-input' : '');
+      (mode === 'blocked' && view.focus && view.focus.reason_kind === 'input' ? ' k-input' : '') +
+      (mode === 'done' && view.focus && view.focus.ask ? ' k-ask' : '') + (mode === 'running' && view.focus && view.focus.plan ? ' k-plan' : '');
     if (cls !== bodyClass) { bodyClass = cls; document.body.className = cls; }
     return mode;
   }
@@ -331,38 +435,42 @@
     var f = view.focus, mode = view.mode, cells, i, meta = '';
     text(el.demoTag, view.demo ? 'demo · ' + view.demo : '');
     text(el.cActive, view.counts.active);
-    text(el.cWaiting, view.counts.waiting);
-    text(el.cDone, view.counts.done);
-    text(el.cProjects, view.counts.projects);
-    el.cWaitingCell.className = view.counts.waiting ? 'on' : '';
+    i = view.counts.waiting + (view.counts.awaiting || 0) + (mode === 'done' && f && f.awaiting ? 1 : 0);
+    text(el.cWaiting, i);
+    el.cWaitingCell.className = i ? 'on' : '';
     html(el.agents, agentsHtml(view.agents));
     el.queue.innerHTML = rowsHtml(view.queue, true);
     el.recent.innerHTML = rowsHtml(view.recent, false);
     el.awaiting.innerHTML = el.idleAwaiting.innerHTML = rowsHtml(view.awaiting || [], false);
     if (f && f.touch && view.touch) el.focus.setAttribute('data-id', f.id); else el.focus.removeAttribute('data-id');
     if (!f) return;
-    text(el.fTagText, f.state === 'blocked' ? (f.reason_kind === 'input' ? L.tag_question : f.reason_kind === 'approval' ? L.tag_permission : L.tag_blocked) : L['tag_' + f.state] || L['tag_' + mode]);
+    text(el.fTagText, mode === 'done' && f.ask ? fill(L.asks, { a: f.agent_label }) : f.state === 'blocked' ? (f.reason_kind === 'input' ? L.tag_question : f.reason_kind === 'approval' ? L.tag_permission : L.tag_blocked) : L['tag_' + f.state] || L['tag_' + mode]);
     text(el.fDetail, mode === 'running' ? say(f.detail) : '');
-    text(el.fAgent, f.agent_label);
-    text(el.fProject, f.session_title || f.project || '');
-    text(el.fTitle, f.title || f.summary || '');
+    text(el.fHead, headline(f));
+    text(el.fWho, who(f));
+    text(el.fTitle, headline(f) === f.title ? '' : f.title || f.summary || '');
+    text(el.fAsk, mode === 'done' ? f.ask || f.said || '' : '');
+    html(el.fPlan, mode === 'running' ? planHtml(f.plan) : '');
     text(el.fReason, say(f.reason));
     text(el.fRaw, mode === 'failed' ? f.reason_raw : '');
     cells = metaCells(f, mode, tzMs);
     for (i = 0; i < cells.length; i++) meta += '<span class="cell"><span class="k">' + esc(cells[i].k) + '</span><span class="v">' + esc(cells[i].v) + '</span></span>';
+    if (mode === 'done' && f.ask && f.touch && view.touch) meta = '<span class="cell"><span class="v">' + esc(L.tap_answer) + '</span></span>';
     html(el.fMeta, meta);
   }
 
   /* The rail never scrolls: when the overview is taller than the screen, drop
-     the least urgent rows (oldest results first, then extra live work). */
+     old results first, then waiting sessions, then live work, but keep one of
+     each for as long as possible. An emptied list gives back its heading too. */
   function fitRail() {
-    var lists = [el.recent, el.queue, el.awaiting], i, guard = 16;
+    var lists = [[el.recent, el.recentHead, 0], [el.awaiting, el.awaitHead, 1], [el.queue, el.queueHead, 1], [el.awaiting, el.awaitHead, 0], [el.queue, el.queueHead, 0]], i, guard = 16;
+    for (i = 0; i < lists.length; i++) show(lists[i][1], lists[i][0].firstChild);
     for (i = 0; i < lists.length; i++) {
-      while (guard-- > 0 && lists[i].lastChild && el.rail.scrollHeight > el.rail.clientHeight + 1) lists[i].removeChild(lists[i].lastChild);
+      while (guard-- > 0 && lists[i][0].childNodes && lists[i][0].childNodes.length > lists[i][2] && el.rail.scrollHeight > el.rail.clientHeight + 1) {
+        lists[i][0].removeChild(lists[i][0].lastChild);
+        show(lists[i][1], lists[i][0].firstChild);
+      }
     }
-    show(el.queueHead, el.queue.firstChild);
-    show(el.recentHead, el.recent.firstChild);
-    show(el.awaitHead, el.awaiting.firstChild);
   }
 
   function tick() {
@@ -409,13 +517,19 @@
     if (strip !== lastUsage) { lastUsage = strip; el.usage.innerHTML = strip; }
     var plans = agendaHtml(next.agenda, nowMs(), tzMs);
     if (plans !== lastAgenda) { lastAgenda = plans; el.idleAgenda.innerHTML = plans; }
+    html(el.nextUp, nextUpHtml(next.agenda, nowMs()));
+    html(el.dayBar, dayHtml(next.day, next.agenda, nowMs()));
+    el.idle.className = next.day && next.day.lanes ? 'l' + Math.min(3, next.day.lanes.length) : '';
+    text(el.dayText, dayText(next.day));
+    show(el.dayLine, !!next.day);
+    text(el.cDay, next.day && isFinite(next.day.worked_s) ? shortHours(next.day.worked_s) : '–');
     var now = needs(next), ring = cue(heard, now);
     heard = now;
     if (ring && next.chime && !isNight(nowMs() + tzMs)) chime(ring);
     var fresh = next.rev !== rev;
     if (fresh) { rev = next.rev; render(); }
     tick();
-    if (fresh && next.mode !== 'idle') { show(el.queueHead, true); show(el.recentHead, true); show(el.awaitHead, true); fitRail(); }
+    if (fresh && next.mode !== 'idle') fitRail();
     brightness(next.mode);
     return true;
   }
