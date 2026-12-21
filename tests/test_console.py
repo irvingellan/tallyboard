@@ -913,6 +913,36 @@ class AntigravityTest(unittest.TestCase):
             self.assertEqual((items['run']['state'], items['run']['duration_s'], items['run']['quiet']), ('done', 110, False))
             self.assertEqual((items['mine']['duration_s'], items['mine']['quiet']), (None, True))  # ten hours old, only opened again
 
+            # The index says RUNNING with an old time; the conversation's own database knows better.
+            index = sqlite3.connect(str(Path(folder) / 'conversation_summaries.db'))
+            index.execute("update conversation_summaries set status = 'CASCADE_RUN_STATUS_RUNNING', last_modified_time = ? where conversation_id = 'run'", (stamp(-3 * 3600),))
+            index.commit(); index.close()
+            find = lambda: {i['id'].split(':')[-1]: i for i in source.read(NOW + 21)}.get('run')
+            self.assertIsNone(find())
+            (Path(folder) / 'conversations').mkdir()
+            own = Path(folder) / 'conversations' / 'run.db'
+
+            def steps(*states):
+                link = sqlite3.connect(str(own))
+                link.execute('drop table if exists steps')
+                link.execute('create table steps (idx integer, status integer)')
+                link.executemany('insert into steps values (?, ?)', list(enumerate(states)))
+                link.commit(); link.close()
+            steps(3, 8)
+            os.utime(str(own), (NOW, NOW))
+            self.assertEqual(find()['state'], 'running')
+            steps(3, 9, 3)
+            os.utime(str(own), (NOW + 2, NOW + 2))
+            self.assertEqual((find()['state'], find()['blocked_since']), ('blocked', NOW + 2))
+            os.utime(str(own), (NOW + 9, NOW + 9))
+            self.assertEqual(find()['blocked_since'], NOW + 2)  # the wait does not start again
+            steps(3, 3, 2)
+            os.utime(str(own), (NOW + 12, NOW + 12))
+            self.assertEqual(find()['state'], 'running')
+            own.write_text('not a database')
+            os.utime(str(own), (NOW + 12, NOW + 12))
+            self.assertEqual(find()['state'], 'running')
+
             # Closed cleanly in write-ahead mode there are no side files, and mode=ro alone cannot open it.
             real, tried = antigravity.AntigravitySource._query, []
 

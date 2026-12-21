@@ -7,6 +7,11 @@ Only a conversation's title and workspace folder reach the tablet.
 Status values come from Antigravity's own enum. RUNNING, BUSY and CANCELING
 are shown as running, WAITING_FOR_USER as "needs you", IDLE as a finished
 turn. Anything else, including values this file has never seen, shows nothing.
+
+The index can stay on RUNNING, with an old time, all through a long turn, even
+while a step waits for an answer. So for a running conversation its own database
+is asked one more thing: is one of the last steps WAITING? Nothing but that
+number is read there, never what was said or done.
 """
 import calendar
 import json
@@ -26,6 +31,7 @@ MAX_ROWS = 12
 RUNNING = ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_BUSY', 'CASCADE_RUN_STATUS_CANCELING')
 WAITING = 'CASCADE_RUN_STATUS_WAITING_FOR_USER'
 IDLE = 'CASCADE_RUN_STATUS_IDLE'
+STEP_WAITING = 9        # CORTEX_STEP_STATUS_WAITING
 STAMP = re.compile(r'^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.\d+)?\+00:00$')
 
 
@@ -52,10 +58,12 @@ def folder(uris):
         return None
 
 
-def record_for(row, now, ran=False):
-    """ran: this conversation was seen running since its last question."""
+def record_for(row, now, ran=False, alive=None):
+    """ran: this conversation was seen running since its last question. alive: its last sign of life."""
     ident, title, status, modified, asked, uris, source = row
     touched, asked_at = epoch(modified), epoch(asked)
+    if touched is not None and alive:
+        touched = max(touched, alive)
     if touched is None or now - touched > RECENT_S:
         return None
     record = {'agent': 'gemini', 'session': ident, 'project': folder(uris), 'session_title': title or None,
@@ -79,6 +87,35 @@ class AntigravitySource:
         self.config, self.home = config or {}, Path(home)
         self.links = {}
         self.ran = {}  # conversation -> the question it was seen working on
+        self.waits = {}  # conversation -> since when a step of it waits for an answer
+
+    def look(self, row):
+        """A running row, corrected by the conversation's own database: (row, time of its last sign of life)."""
+        ident, alive = str(row[0]), None
+        if row[2] in RUNNING and re.match(r'^[\w-]+$', ident):
+            database = self.home / 'conversations' / (ident + '.db')
+            for path in (database, Path(str(database) + '-wal')):
+                try:
+                    alive = max(alive or 0, path.stat().st_mtime)
+                except OSError:
+                    pass
+            try:
+                if alive and self._waiting(database):
+                    self.waits.setdefault(ident, alive)
+                    return row[:2] + (WAITING,) + row[3:], self.waits[ident]
+            except sqlite3.Error:
+                pass  # busy or changed: the index alone still says that it runs
+        self.waits.pop(ident, None)
+        return row, alive
+
+    @staticmethod
+    def _waiting(database):
+        link = sqlite3.connect('file:%s?mode=ro' % database, uri=True, timeout=1)
+        try:
+            return link.execute('select 1 from steps where status = ? and idx > (select max(idx) from steps) - 20 limit 1',
+                                (STEP_WAITING,)).fetchone() is not None
+        finally:
+            link.close()
 
     def rows(self):
         database = self.home / 'conversation_summaries.db'
@@ -110,9 +147,10 @@ class AntigravitySource:
         items, links = [], {}
         for row in self.rows():
             try:
+                row, alive = self.look(row)
                 if row[2] in RUNNING or row[2] == WAITING:
                     self.ran[row[0]] = row[4]
-                record = record_for(row, now, self.ran.get(row[0]) == row[4])
+                record = record_for(row, now, self.ran.get(row[0]) == row[4], alive)
                 item = from_dropin(record, now, self.config) if record else None
             except (ValueError, TypeError, OverflowError):
                 item = None
