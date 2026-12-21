@@ -785,6 +785,51 @@ class ChatGPTTest(unittest.TestCase):
             self.assertEqual((later[self.D]['state'], later[self.D]['ended_at']), ('done', NOW - 10))
             self.assertNotEqual((self.read(source, NOW + chatgpt.HOLD_S).get(self.C) or {}).get('state'), 'running')
 
+    def work(self, offset, verb, thread):
+        import time
+        stamp = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(NOW + offset))
+        with self.log.open('a') as handle:
+            handle.write('%s info [browser-session-registry] IAB_LIFECYCLE %s\n' % (stamp, verb + (' local Work session route conversationId=%s ownerWebContentsId=1' % thread if thread else '')))
+        os.utime(str(self.log), (NOW, NOW))
+
+    def bind(self, folder, table):
+        import sqlite3
+        link = sqlite3.connect(str(Path(folder) / '.codex-global-state.sqlite'))
+        link.execute('create table if not exists settings (scope, key, value)')
+        link.execute('insert into settings values (?,?,?)', ('x', 'client-thread-bindings-v1', json.dumps(table)))
+        link.commit(); link.close()
+
+    def test_a_work_turn_runs_from_prepared_to_canceled(self):
+        local = 'local-chatgpt:00000000-1111-4222-8333-444444444444'
+        with tempfile.TemporaryDirectory() as folder:
+            source = self.make(folder, [])
+            self.work(-90, 'prepared', local)
+            self.assertEqual(source.read(NOW), [])  # nobody knows yet which conversation this is
+            self.bind(folder, {local: self.A, 'client-new-thread:x': 'y'})
+            item = self.read(source, NOW + 3)[self.A]  # not in the catalogue yet, and already on the board
+            self.assertEqual((item['state'], item['started_at'], item['session_title']), ('running', NOW - 90, None))
+            self.say(5, 'update_ignored', self.A, 'updateType=refetch')
+            self.assertEqual(self.read(source, NOW + 6)[self.A]['state'], 'running')  # refreshed halfway: not the end
+            self.work(30, 'canceled', local)
+            import sqlite3
+            link = sqlite3.connect(self.database)
+            link.execute('insert into local_thread_catalog values (?,?,?,?,?,?)', ('c', self.A, 'Test page', NOW + 31, 0, None)); link.commit(); link.close()
+            self.say(31, 'update_ignored', self.A, 'updateType=refetch')
+            done = self.read(source, NOW + 35)[self.A]
+            self.assertEqual((done['state'], done['duration_s'], done['quiet'], done['session_title']), ('done', 120, False, 'Test page'))
+            self.work(40, 'prepared', local)
+            self.assertEqual(self.read(source, NOW + 41)[self.A]['state'], 'running')
+            self.work(50, 'registered browser sidebar window', None)  # the app was reopened
+            self.assertEqual(self.read(source, NOW + 51)[self.A]['state'], 'done')
+
+    def test_an_answer_finished_elsewhere_is_news_at_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = self.make(folder, [('c', self.A, 'Phone', NOW - 10, 0, None), ('c', self.B, 'Routine', NOW - 10, 0, 4)])
+            for thread in (self.A, self.A, self.B):
+                self.say(-9, 'update_ignored', thread, 'updateType=refetch')
+            items = self.read(source, NOW)
+            self.assertEqual([(items[t]['state'], items[t]['quiet'], items[t]['duration_s']) for t in (self.A, self.B)], [('done', False, None), ('done', True, None)])
+
     def test_quiet_items_never_take_the_screen(self):
         item = from_dropin({'agent': 'chatgpt', 'session': 'x', 'state': 'done', 'ended_at': NOW - 5, 'updated_at': NOW - 5, 'awaiting': True, 'quiet': True}, NOW)
         view = build_view([item], NOW)

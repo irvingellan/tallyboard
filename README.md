@@ -75,7 +75,7 @@ on the sound and nothing else; every other option is off until you add it. Resta
 | `"lang": "pt-BR"` | Words on screen. `en` (default) or `pt-BR`. |
 | `"sound": true` | The tablet plays two rising notes when a session finishes its turn, four alternating notes when one needs you. Silent 23:00 to 07:00. Kiosk browsers play it unprompted; an ordinary browser stays silent until you tap the page once. Set to `false` to mute. |
 | `"codex": true` | Also lists Codex threads, read from Codex's own index on this computer. Shows each thread's name and title (the first line of your first message). |
-| `"chatgpt": true` | Also lists ChatGPT conversations, read from the ChatGPT desktop app's own sidebar catalogue and log on this computer. Title and state only. |
+| `"chatgpt": true` | Also lists ChatGPT conversations, read from the ChatGPT desktop app's own sidebar catalogue, log and id table on this computer. Title and state only. |
 | `"antigravity": true` | Also lists Antigravity (Gemini) conversations, read from the app's own index. |
 | `"answers": true` | Shows one line of the agent's own words: the question a finished Claude or Codex turn ended with (or its first line), and the text of a question Claude is asking. Off by default because anyone on your Wi-Fi can read the board. |
 | `"usage": true` | Shows your Claude plan usage, plus one number each for ChatGPT and Gemini when those are turned on. Needs the CodexBar app's command-line tool. |
@@ -87,9 +87,11 @@ shape is documented at the top of `tallyboard/agenda.py`. Anything that can
 write that file can feed it. The author refreshes it from Google Calendar with
 a scheduled Claude task three times a day.
 
-ChatGPT has no hook, so the board can only repeat what its desktop app notices.
-A conversation the app is not following may appear only after it finishes; it
-then joins "Your turn" quietly, without a sound. Tapping a ChatGPT, Codex or
+ChatGPT has no hook, so the board can only repeat what its desktop app logs.
+Turns in Work mode started on this computer show as running and then finished.
+For other chats, or ones used on a phone, the app often reports only the
+finished answer, so they may go straight to "Your turn".
+Tapping a ChatGPT, Codex or
 Antigravity row is new and has had little testing.
 
 ChatGPT, Codex, Antigravity, plan usage and tap-to-open read files and formats that

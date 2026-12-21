@@ -2,11 +2,13 @@
 
 Off unless config.json has "chatgpt": true. The ChatGPT desktop app keeps a
 small catalogue of conversations for its own sidebar and a diagnostic log.
-This file reads three things from them, and never a message, a cookie or a login:
+This file reads four things from them, and never a message, a cookie or a login:
 
 * the catalogue: each conversation's title and when it last changed;
 * the app's own list of conversations with a turn in progress;
-* log lines that say a conversation became active or idle.
+* log lines that say a conversation became active or idle, or that a turn in
+  Work mode was prepared or ended;
+* one table of ids, because a Work turn is logged under a temporary id.
 
 None of this is a published format. When a signal goes away the conversation
 simply stops being shown as running; the rest of the board keeps working.
@@ -25,13 +27,19 @@ LOGS = Path('~/Library/Logs/com.openai.codex').expanduser()
 RECENT_S = 6 * 3600
 MAX_ROWS = 12
 HOLD_S = 2 * 3600        # "active" with no further news is believed this long
+WORK_HOLD_S = 6 * 3600   # a Work turn says when it ends, so its start is believed longer
 STREAM_S = 45            # an answer being written sends several updates a second
 SETTLE_S = 300           # a change nobody saw running is listed only once it is this old
 CATALOGUE_LAG_S = 300
 TAIL_BYTES = 2 * 1024 * 1024
+STATUS_SCHEDULED = 4     # seen on conversations that a scheduled task writes to
 STATUS_RUNNING = 3       # chatgpt_async_status, seen together with "active-async-turn" in the app's log
 THREAD = re.compile(r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
 LINE = re.compile(r'^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)\S*Z .*?\b(chatgpt_conversation_\w+)\b(.*)$')
+WORK = re.compile(r'^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)\S*Z .*? IAB_LIFECYCLE (?:(prepared|canceled) local Work session route '
+                  r'conversationId=((?:local-chatgpt:)?[0-9a-f-]{36})\b|registered browser sidebar window\b)')
+WANTED = (b'chatgpt_conversation_', b'local Work session route', b'registered browser sidebar window')
+BINDINGS = 'client-thread-bindings-v1'
 FIELD = re.compile(r'\b(conversationId|statusAfter|asyncStatus|updateType)=(\S+)')
 
 
@@ -42,8 +50,19 @@ def enabled(path):
         return False
 
 
+def epoch(parts):
+    return float(calendar.timegm(tuple(int(part) for part in parts) + (0, 0, 0)))
+
+
 def event(line):
-    """One log line -> (thread, epoch, 'busy' | 'stream' | 'over'), or None."""
+    """One log line -> (thread, epoch, kind), or None.
+
+    kind: 'busy' | 'stream' | 'over' for a chat, 'work' | 'worked' for a Work turn, 'answered' when
+    the server says a chat has a finished answer, 'restart' (no thread) when the app opened its window."""
+    match = WORK.match(line)
+    if match:
+        kind = {'prepared': 'work', 'canceled': 'worked'}.get(match.group(7), 'restart')
+        return match.group(8) or '', epoch(match.groups()[:6]), kind
     match = LINE.match(line)
     if not match:
         return None
@@ -51,7 +70,7 @@ def event(line):
     thread, name = fields.get('conversationId', ''), match.group(7)
     if not THREAD.match(thread):
         return None
-    at = float(calendar.timegm(tuple(int(part) for part in match.groups()[:6]) + (0, 0, 0)))
+    at = epoch(match.groups()[:6])
     if name.endswith('_refetch_completed'):
         status = fields.get('statusAfter', '')
         return (thread, at, 'busy') if status.startswith('active-') else (thread, at, 'over') if status == 'idle' else None
@@ -59,32 +78,44 @@ def event(line):
         return thread, at, 'busy' if fields.get('asyncStatus') == str(STATUS_RUNNING) else 'over'
     if name.endswith('_message_update_applied') or fields.get('updateType') == 'messages':
         return thread, at, 'stream'
+    if fields.get('updateType') == 'refetch':
+        return thread, at, 'answered'
     return None
 
 
 class ChatGPTSource:
     def __init__(self, config=None, home=HOME, logs=LOGS):
         self.config, self.home, self.logs = config or {}, Path(home), Path(logs)
-        self.turns = {}    # thread -> {'since', 'began', 'until', 'last', 'ended'}
+        self.turns = {}    # thread -> {'since', 'began', 'until', 'last', 'ended', 'work'}
+        self.bound = {}    # temporary id of a Work conversation -> its real id
+        self.unbound = []  # Work events whose real id is not known yet
         self.offsets = {}  # log file -> bytes already read
         self.listed = set()
+        self.looked = False
         self.links = {}
 
     # -- what is running -------------------------------------------------
     def note(self, thread, at, kind):
-        turn = self.turns.setdefault(thread, {'since': None, 'began': None, 'until': 0, 'last': 0, 'ended': None})
-        if kind == 'over':
+        turn = self.turns.setdefault(thread, {'since': None, 'began': None, 'until': 0, 'last': 0, 'ended': None, 'work': False})
+        if turn['work'] and kind not in ('work', 'worked'):
+            return  # a Work turn has its own end; an answer refreshed halfway is not it
+        if kind == 'answered' and turn['since'] is None:
+            if at > (turn['ended'] or 0) + STREAM_S:  # an answer nobody saw being written
+                turn.update(began=None, last=at, ended=at)
+            return
+        turn['work'] = kind == 'work'
+        if kind in ('over', 'worked', 'answered'):
             if turn['since'] is not None:
                 turn.update(since=None, until=0, last=at, ended=at)
             return
-        if turn['since'] is None or at > turn['until']:
+        if turn['since'] is None or at > turn['until'] or kind == 'work':
             turn.update(since=at, began=at, ended=None)
-        turn.update(last=max(turn['last'], at), until=max(turn['until'], at + (HOLD_S if kind == 'busy' else STREAM_S)))
+        turn.update(last=max(turn['last'], at), until=max(turn['until'], at + {'stream': STREAM_S, 'work': WORK_HOLD_S}.get(kind, HOLD_S)))
 
     def expire(self, now):
         for thread, turn in list(self.turns.items()):
             if turn['since'] is not None and now > turn['until']:
-                turn.update(since=None, ended=turn['last'])
+                turn.update(since=None, ended=turn['last'], work=False)
             if turn['since'] is None and now - (turn['ended'] or 0) > RECENT_S:
                 del self.turns[thread]
 
@@ -114,13 +145,42 @@ class ChatGPTSource:
                 whole = len(body)
             self.offsets[path] = start + whole
             for line in body[:whole].split(b'\n'):
-                if b'chatgpt_conversation_' in line:
+                if any(word in line for word in WANTED):
                     found = event(line.decode('utf-8', 'replace'))
                     if found and now - found[1] < RECENT_S:
                         events.append(found)
         self.offsets = {path: at for path, at in self.offsets.items() if path in files}
-        for thread, at, kind in sorted(events, key=lambda found: found[1]):
-            self.note(thread, at, kind)
+        waiting, self.unbound = self.unbound + sorted(events, key=lambda found: found[1]), []
+        for thread, at, kind in waiting:
+            if kind == 'restart':  # whatever the closed app was doing will never be reported as ended
+                for other, turn in self.turns.items():
+                    if turn['work']:
+                        self.note(other, turn['last'], 'worked')
+                continue
+            real = self.resolve(thread)
+            if real:
+                self.note(real, at, kind)
+            elif now - at < WORK_HOLD_S:
+                self.unbound.append((thread, at, kind))
+        self.looked = False
+
+    def resolve(self, thread):
+        """A Work turn is logged under "local-chatgpt:<id>"; the app keeps which conversation that is."""
+        if THREAD.match(thread):
+            return thread
+        if thread not in self.bound and not self.looked:
+            self.looked = True  # at most one look per read
+            try:
+                link = sqlite3.connect('file:%s?mode=ro' % (self.home / '.codex-global-state.sqlite'), uri=True, timeout=1)
+                try:
+                    row = link.execute('select value from settings where key = ?', (BINDINGS,)).fetchone()
+                finally:
+                    link.close()
+                table = json.loads(row[0]) if row else {}
+                self.bound = {key: value for key, value in table.items() if key.startswith('local-chatgpt:') and THREAD.match(str(value))}
+            except (sqlite3.Error, ValueError, TypeError, AttributeError):
+                pass
+        return self.bound.get(thread)
 
     # -- the catalogue ---------------------------------------------------
     def rows(self, now):
@@ -139,14 +199,15 @@ class ChatGPTSource:
         return rows, active
 
     def record_for(self, row, now):
-        thread, title, updated, _ = row
+        thread, title, updated, status = row
         turn = self.turns.get(thread) or {}
         record = {'agent': 'chatgpt', 'session': thread, 'session_title': title or None}
         if turn.get('since') is not None:
             return dict(record, state='running', started_at=turn['since'], updated_at=now)
         ended = turn.get('ended')
         if ended and updated <= ended + CATALOGUE_LAG_S:
-            return dict(record, state='done', started_at=turn.get('began'), ended_at=ended, updated_at=ended, awaiting=True)
+            timer = status == STATUS_SCHEDULED and turn.get('began') is None  # a scheduled task reports in: list it quietly
+            return dict(record, state='done', started_at=turn.get('began'), ended_at=ended, updated_at=ended, awaiting=True, quiet=timer)
         if not SETTLE_S <= now - updated <= RECENT_S:
             return None
         # It changed and nobody saw it run: list it, without a "finished" screen or a sound.
@@ -168,6 +229,8 @@ class ChatGPTSource:
             if status == STATUS_RUNNING and now - updated < HOLD_S and turn is None:
                 self.note(thread, updated, 'busy')
         self.expire(now)
+        known = {row[0] for row in rows}  # a new conversation runs before the catalogue lists it
+        rows = [(thread, None, now, None) for thread, turn in self.turns.items() if turn['since'] is not None and thread not in known] + rows
         items, links = [], {}
         for row in rows:
             try:
