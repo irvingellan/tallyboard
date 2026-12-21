@@ -321,6 +321,8 @@ def build_view(items, now, config=None, demo=None, memory=None):
     # A session whose turn ended is not "finished": it is waiting for the person's next message.
     awaiting = [i for i in terminal if i.get('awaiting') and age(i) < cfg['awaiting_ttl'] and i is not focus]
     awaiting.sort(key=lambda i: not i.get('ask'))  # a direct question first; newest first within each group
+    lead = {i['agent']: i for i in reversed(awaiting)}  # few rows fit: no agent may push another off the screen
+    awaiting.sort(key=lambda i: lead[i['agent']] is not i)
 
     # ACTION REQUIRED starts loud, then settles into an ambient amber so it can
     # sit on a desk for an hour. Any state change makes it loud again.

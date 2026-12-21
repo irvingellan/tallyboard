@@ -830,6 +830,11 @@ class ChatGPTTest(unittest.TestCase):
             items = self.read(source, NOW)
             self.assertEqual([(items[t]['state'], items[t]['quiet'], items[t]['duration_s']) for t in (self.A, self.B)], [('done', False, None), ('done', True, None)])
 
+    def test_one_busy_agent_does_not_push_another_off_your_turn(self):
+        make = lambda agent, sid, ago, ask=None: from_dropin({'agent': agent, 'session': sid, 'state': 'done', 'awaiting': True, 'ask': ask, 'updated_at': NOW - ago, 'ended_at': NOW - ago}, NOW)
+        items = [make('claude', 'a', 600, 'May I?'), make('claude', 'b', 700, 'Go on?'), make('claude', 'c', 800, 'Ready?'), make('chatgpt', 'd', 900), make('chatgpt', 'e', 950)]
+        self.assertEqual([i['id'][-1] for i in build_view(items, NOW)['awaiting']], ['a', 'd', 'b', 'c', 'e'])
+
     def test_quiet_items_never_take_the_screen(self):
         item = from_dropin({'agent': 'chatgpt', 'session': 'x', 'state': 'done', 'ended_at': NOW - 5, 'updated_at': NOW - 5, 'awaiting': True, 'quiet': True}, NOW)
         view = build_view([item], NOW)
