@@ -819,6 +819,12 @@ class ChatGPTTest(unittest.TestCase):
             self.assertEqual((done['state'], done['duration_s'], done['quiet'], done['session_title']), ('done', 120, False, 'Test page'))
             self.work(40, 'prepared', local)
             self.assertEqual(self.read(source, NOW + 41)[self.A]['state'], 'running')
+            self.say(41, 'refetch_completed', self.A, 'statusAfter=active-tpp-turn')
+            self.assertEqual(self.read(source, NOW + 42)[self.A]['state'], 'running')
+            self.say(46, 'refetch_completed', self.A, 'statusAfter=idle')  # sometimes "canceled" never comes
+            self.assertEqual(self.read(source, NOW + 47)[self.A]['duration_s'], 6)
+            self.work(48, 'prepared', local)
+            self.assertEqual(self.read(source, NOW + 49)[self.A]['state'], 'running')
             self.work(50, 'registered browser sidebar window', None)  # the app was reopened
             self.assertEqual(self.read(source, NOW + 51)[self.A]['state'], 'done')
 
@@ -897,6 +903,15 @@ class AntigravityTest(unittest.TestCase):
             self.assertEqual((items['run']['state'], items['run']['agent'], items['run']['project'], items['run']['session_title']), ('running', 'gemini', 'My App', 'Rodando'))
             self.assertEqual((items['wait']['state'], items['wait']['reason_kind']), ('blocked', 'input'))
             self.assertEqual((items['mine']['state'], items['mine']['awaiting'], items['mine']['ended_at']), ('done', True, float(int(NOW - 300))))
+
+            self.assertEqual((items['mine']['duration_s'], items['mine']['quiet']), (None, False))  # not seen running: no hours to its name
+            link = sqlite3.connect(str(Path(folder) / 'conversation_summaries.db'))
+            link.execute("update conversation_summaries set status = 'CASCADE_RUN_STATUS_IDLE', last_modified_time = ? where conversation_id = 'run'", (stamp(20),))
+            link.execute("update conversation_summaries set last_modified_time = ?, last_user_input_time = ? where conversation_id = 'mine'", (stamp(-10), stamp(-36000)))
+            link.commit(); link.close()
+            items = {i['id'].split(':')[-1]: i for i in source.read(NOW + 21)}
+            self.assertEqual((items['run']['state'], items['run']['duration_s'], items['run']['quiet']), ('done', 110, False))
+            self.assertEqual((items['mine']['duration_s'], items['mine']['quiet']), (None, True))  # ten hours old, only opened again
 
             # Closed cleanly in write-ahead mode there are no side files, and mode=ro alone cannot open it.
             real, tried = antigravity.AntigravitySource._query, []

@@ -97,8 +97,8 @@ class ChatGPTSource:
     # -- what is running -------------------------------------------------
     def note(self, thread, at, kind):
         turn = self.turns.setdefault(thread, {'since': None, 'began': None, 'until': 0, 'last': 0, 'ended': None, 'work': False})
-        if turn['work'] and kind not in ('work', 'worked'):
-            return  # a Work turn has its own end; an answer refreshed halfway is not it
+        if turn['work'] and kind not in ('work', 'worked') and not (kind == 'over' and at >= turn['since'] + 5):
+            return  # an answer refreshed halfway is not the end of a Work turn; the app calling it idle is
         if kind == 'answered' and turn['since'] is None:
             if at > (turn['ended'] or 0) + STREAM_S:  # an answer nobody saw being written
                 turn.update(began=None, last=at, ended=at)

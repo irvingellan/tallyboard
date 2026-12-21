@@ -52,7 +52,8 @@ def folder(uris):
         return None
 
 
-def record_for(row, now):
+def record_for(row, now, ran=False):
+    """ran: this conversation was seen running since its last question."""
     ident, title, status, modified, asked, uris, source = row
     touched, asked_at = epoch(modified), epoch(asked)
     if touched is None or now - touched > RECENT_S:
@@ -66,7 +67,10 @@ def record_for(row, now):
     if status == WAITING:
         return dict(record, state='blocked', blocked_since=touched, reason_kind='input', reason='@agy_waiting')
     if status == IDLE and asked_at is not None and not source:  # a person started it, in the app
-        return dict(record, state='done', ended_at=touched, updated_at=touched, awaiting=True)
+        # Opening an old conversation also counts as a change. Unless it was seen running, how
+        # long it worked is unknown, and one asked about long ago is not news.
+        return dict(record, state='done', started_at=asked_at if ran else None, ended_at=touched, updated_at=touched, awaiting=True,
+                    quiet=not ran and touched - asked_at > SILENT_S)
     return None
 
 
@@ -74,6 +78,7 @@ class AntigravitySource:
     def __init__(self, config=None, home=HOME):
         self.config, self.home = config or {}, Path(home)
         self.links = {}
+        self.ran = {}  # conversation -> the question it was seen working on
 
     def rows(self):
         database = self.home / 'conversation_summaries.db'
@@ -105,7 +110,9 @@ class AntigravitySource:
         items, links = [], {}
         for row in self.rows():
             try:
-                record = record_for(row, now)
+                if row[2] in RUNNING or row[2] == WAITING:
+                    self.ran[row[0]] = row[4]
+                record = record_for(row, now, self.ran.get(row[0]) == row[4])
                 item = from_dropin(record, now, self.config) if record else None
             except (ValueError, TypeError, OverflowError):
                 item = None
