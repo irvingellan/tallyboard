@@ -214,7 +214,7 @@
     var step = it.state === 'running' ? stepNow(it.plan) : null, sub = it.title === name ? '' : it.title;
     if (it.state === 'blocked') sub = say(it.reason);
     else if (it.state === 'running' && it.detail) sub = say(it.detail);
-    else if (it.state === 'failed') sub = dotted(L.failed, sub);
+    else if (it.state === 'failed') sub = dotted(L.failed, it.reason ? say(it.reason) : sub);
     else if (it.state === 'interrupted') sub = dotted(L.interrupted, sub);
     if (step) sub = dotted(fill(L.step, { a: step.n, b: step.of }), step.t);
     else if (it.ask || it.said) sub = it.ask || it.said;
@@ -261,7 +261,9 @@
     var out = { at: v.now, blocked: {}, done: {} }, lists = [[v.focus], v.queue, v.recent, v.awaiting || []], i, j, it;
     for (i = 0; i < lists.length; i++) for (j = 0; j < lists[i].length; j++) {
       it = lists[i][j];
-      if (it && it.id && !it.quiet && (it.state === 'blocked' || it.state === 'done')) out[it.state][it.id] = (it.state === 'done' ? it.ended_at : it.blocked_since) || 1;
+      if (!it || !it.id || it.quiet) continue;
+      if (it.state === 'blocked') out.blocked[it.id] = it.blocked_since || 1;
+      else if (it.state === 'done' || it.state === 'failed') out.done[it.id] = it.ended_at || 1;
     }
     return out;
   }
@@ -449,7 +451,7 @@
     var f = view.focus, mode = view.mode, cells, i, meta = '';
     text(el.demoTag, view.demo ? 'demo · ' + view.demo : '');
     text(el.cActive, view.counts.active);
-    i = view.counts.waiting + (view.counts.awaiting || 0) + (mode === 'done' && f && f.awaiting ? 1 : 0);
+    i = view.counts.waiting + (view.counts.awaiting || 0) + ((mode === 'done' || mode === 'failed') && f && f.awaiting ? 1 : 0);
     text(el.cWaiting, i);
     el.cWaitingCell.className = i ? 'on' : '';
     html(el.agents, agentsHtml(view.agents));

@@ -140,3 +140,12 @@ test('a row does not say the same thing twice', () => {
   assert.match(row({ agent: 'codex', agent_label: 'Codex' }), /class="rd">Codex</);
   assert.match(row({ project: 'shop' }), /class="rd">Fix the header</);
 });
+
+test('a failure rings, says why, and counts as your turn', () => {
+  const at = 1791230000, seen = (now, ...awaiting) => fc.needs({ now, focus: null, queue: [], recent: [], awaiting });
+  const broke = { id: 'x', state: 'failed', awaiting: true, agent: 'codex', agent_label: 'Codex', session_title: 'Scraper', title: 'fix the scraper', reason: '@err_limit', ended_at: at + 1 };
+  assert.equal(fc.cue(seen(at), seen(at + 3, broke)), 'turn');
+  assert.equal(fc.cue(seen(at + 3, broke), seen(at + 6, broke)), null);
+  assert.match(fc.rowsHtml([broke], false), /class="rd">Codex · falhou · Limite de uso atingido</);
+  assert.match(fc.rowsHtml([{ ...broke, reason: null }], false), /class="rd">Codex · falhou · fix the scraper</);
+});

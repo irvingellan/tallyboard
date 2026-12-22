@@ -718,6 +718,112 @@ class CodexTest(unittest.TestCase):
             self.assertEqual((items[timer]['awaiting'], items[timer]['quiet']), (False, True))  # a timer's result is nobody's turn
             self.assertEqual(source.links[items[mine]['id']], ('codex://threads/' + mine,))
 
+    THREAD = '01a0f1ef-5a5a-7000-8000-000000000003'
+
+    def event(self, kind, **extra):
+        return json.dumps({'type': 'event_msg', 'payload': dict({'type': kind}, **extra)}) + '\n'
+
+    def asks(self, *titles, at=NOW - 40):
+        item = {'type': 'AgentMessage', 'delivery': 'async', 'questions': [{'title': title, 'options': ['Yes', 'No']} for title in titles]}
+        return self.event('item_completed', completed_at_ms=int(at * 1000), item=item)
+
+    def append(self, folder, text, at=NOW - 5):
+        path = Path(folder) / (self.THREAD + '.jsonl')
+        with path.open('a') as handle:
+            handle.write(text)
+        os.utime(str(path), (at, at))
+
+    def one(self, source, now=NOW):
+        found = source.read(now)
+        return found[0] if found else None
+
+    def test_an_open_question_waits_for_you_until_you_answer_however_much_work_follows(self):
+        start = self.event('task_started', turn_id='t1', started_at=NOW - 600)
+        with tempfile.TemporaryDirectory() as folder:
+            source = self.make(folder, [(self.THREAD, 'vscode', 0, None)], {self.THREAD: start + self.asks('Ship it?', 'And when?')})
+            item = self.one(source)
+            self.assertEqual((item['state'], item['reason_kind'], item['reason'], item['blocked_since']), ('blocked', 'input', '@question', NOW - 40))
+            self.append(folder, self.event('token_count', filler='x' * 1000) * 6000)  # it goes on working: 6 MB more
+            self.assertEqual(self.one(source)['state'], 'blocked')
+            self.assertEqual(self.one(type(source)(home=folder, answers=True))['state'], 'running')  # a restart sees only the tail
+            self.append(folder, self.event('item_completed', item={'type': 'UserMessage'}))
+            self.assertEqual((self.one(source)['state'], self.one(source)['started_at']), ('running', NOW - 600))
+            source.answers = True
+            half = self.asks('Ship it?', 'And when?', at=NOW - 9)
+            self.append(folder, half[:50])
+            self.assertEqual(self.one(source)['state'], 'running')
+            self.append(folder, half[50:])  # a line caught half-written is read whole the next time
+            self.assertEqual((self.one(source)['reason'], self.one(source)['blocked_since']), ('Ship it? (+1)', NOW - 9))
+            self.append(folder, self.event('task_complete', turn_id='t1', started_at=NOW - 600, completed_at=NOW - 6))
+            item = self.one(source)  # the turn ended with the question still open
+            self.assertEqual((item['state'], item['awaiting'], item['ask']), ('done', True, 'Ship it? (+1)'))
+
+    def test_only_a_live_thread_with_a_person_on_it_can_ask(self):
+        log = self.event('task_started', started_at=NOW - 600) + self.asks('Ship it?')
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(self.one(self.make(folder, [(self.THREAD, 'exec', 0, None)], {self.THREAD: log}))['state'], 'running')
+        with tempfile.TemporaryDirectory() as folder:
+            source = self.make(folder, [(self.THREAD, 'vscode', 0, None)], {self.THREAD: log})
+            self.append(folder, '', at=NOW - 3600)  # it works on after asking, so an hour of silence means it is gone
+            self.assertIsNone(self.one(source))
+
+    def test_a_question_quoted_inside_a_message_is_not_a_question(self):
+        quoted = json.dumps({'type': 'response_item', 'payload': {'type': 'item_completed', 'item': {'questions': [{'title': 'x'}]}}}) + '\n'
+        odd = self.event('item_completed', item='"questions"') + self.event('item_completed', item={'questions': 'x'}) + self.event('item_completed', item={'questions': []})
+        with tempfile.TemporaryDirectory() as folder:
+            source = self.make(folder, [(self.THREAD, 'vscode', 0, None)], {self.THREAD: self.event('task_started', started_at=NOW - 60) + quoted + odd + '[]\n"questions"\n'})
+            self.assertEqual(self.one(source)['state'], 'running')
+
+    def history(self, folder, status, error):
+        import sqlite3
+        link = sqlite3.connect(str(Path(folder) / 'thread_history_1.sqlite'))
+        link.execute('create table thread_turns (thread_id, turn_id, status, error_json, primary key (thread_id, turn_id))')
+        link.execute('insert into thread_turns values (?,?,?,?)', (self.THREAD, 't1', status, json.dumps(error) if error else None))
+        link.commit(); link.close()
+
+    def test_a_turn_that_broke_off_is_not_a_finished_one(self):
+        import sqlite3
+        log = self.event('task_started', turn_id='t1', started_at=NOW - 600) + self.event('task_complete', turn_id='t1', started_at=NOW - 600, completed_at=NOW - 60)
+        limit = {'message': 'You\u2019ve hit your usage limit. Try again at 5 PM.', 'codexErrorInfo': 'usageLimitExceeded', 'additionalDetails': None}
+        with tempfile.TemporaryDirectory() as folder:
+            source = self.make(folder, [(self.THREAD, 'vscode', 0, None)], {self.THREAD: log})
+            self.assertEqual(self.one(source)['state'], 'done')  # an older Codex keeps no history
+            self.history(folder, 'failed', limit)
+            item = self.one(source)
+            self.assertEqual((item['state'], item['awaiting'], item['reason'], item['ended_at'], item['duration_s']), ('failed', True, '@err_limit', NOW - 60, 540))
+            self.assertIn('Try again at 5 PM', item['reason_raw'])
+            with mock.patch('codex.read_index', side_effect=lambda path, ask, real=sources.read_index: self.busy() if 'history' in str(path) else real(path, ask)):
+                self.assertRaises(sqlite3.OperationalError, source.read, NOW)  # the caller keeps its last answer: no flicker to "done"
+        with tempfile.TemporaryDirectory() as folder:
+            source = self.make(folder, [(self.THREAD, 'vscode', 0, None)], {self.THREAD: log})
+            self.history(folder, 'completed', None)
+            self.assertEqual(self.one(source)['state'], 'done')
+        with tempfile.TemporaryDirectory() as folder:
+            source = self.make(folder, [(self.THREAD, 'vscode', 0, None)], {self.THREAD: log})
+            sqlite3.connect(str(Path(folder) / 'thread_history_1.sqlite')).execute('create table other (x)').connection.close()
+            self.assertEqual(self.one(source)['state'], 'done')  # a layout we do not know: say what the log says
+
+    def busy(self):
+        import sqlite3
+        raise sqlite3.OperationalError('database is locked')
+
+    def test_a_failure_stays_listed_as_your_turn_and_rings_once(self):
+        import sound
+        broke = from_dropin({'agent': 'codex', 'session': 'x', 'state': 'failed', 'started_at': NOW - 100, 'ended_at': NOW, 'updated_at': NOW, 'awaiting': True, 'reason': 'usage limit'}, NOW)
+        self.assertEqual(build_view([broke], NOW + 60)['mode'], 'failed')
+        later = build_view([broke], NOW + 3600)
+        self.assertEqual((later['mode'], [i['state'] for i in later['awaiting']]), ('idle', ['failed']))
+        before, after = sound.needs(build_view([], NOW - 3)), sound.needs(build_view([broke], NOW))
+        self.assertEqual((sound.cue(before, after), sound.cue(after, sound.needs(later))), ('turn', None))
+        self.assertEqual(from_dropin({'agent': 'codex', 'state': 'failed', 'updated_at': NOW, 'reason': 'Selected model is at capacity. Please try a different model.'}, NOW)['reason'], '@err_service')
+
+    def test_the_hours_of_a_turn_that_broke_off_still_count(self):
+        import day
+        with tempfile.TemporaryDirectory() as folder:
+            record = {'agent': 'codex', 'session': 'x', 'state': 'failed', 'started_at': NOW - 100, 'ended_at': NOW, 'updated_at': NOW, 'reason': 'usage limit'}
+            day.Recorder(Path(folder) / 'turns.jsonl').note([from_dropin(record, NOW)])
+            self.assertEqual([(row['s'], row['e'], row['a']) for row in day.read_lines(Path(folder) / 'turns.jsonl')], [(NOW - 100, NOW, 'codex')])
+
     def test_closing_is_the_same_code_as_the_hook(self):
         import inspect
         import state

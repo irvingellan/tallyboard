@@ -67,7 +67,7 @@ class Recorder:
     def note(self, items):
         fresh = []
         for item in items:
-            if (item.get('source') != 'dropin' or item.get('state') != 'done' or item.get('agent') not in ('codex', 'chatgpt', 'gemini')
+            if (item.get('source') != 'dropin' or item.get('state') not in ('done', 'failed') or item.get('agent') not in ('codex', 'chatgpt', 'gemini')
                     or not item.get('started_at') or not item.get('ended_at') or item['ended_at'] < item['started_at']):
                 continue
             row = {'s': round(item['started_at']), 'e': round(item['ended_at']), 'id': item['id'].rsplit(':', 1)[-1][:13], 'a': item['agent']}

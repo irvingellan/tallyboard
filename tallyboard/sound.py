@@ -3,7 +3,7 @@
 Off unless config.json has "sound": true (or a dict). By default the tablet
 plays it (the page synthesizes the notes); {"where": "mac"} plays macOS system
 sounds from this file instead. Two cues only: one when
-a session finishes its turn, a more insistent one when a session blocks on a
+a session finishes its turn or breaks off, a more insistent one when a session blocks on a
 permission or a question. Silent at night and on the first snapshot, so a
 restart never replays old news. It plays fixed macOS system sounds; nothing
 from an agent reaches the command line.
@@ -45,7 +45,7 @@ def needs(view):
     items = [view.get('focus')] + list(view.get('queue') or []) + list(view.get('recent') or []) + list(view.get('awaiting') or [])
     items = [item for item in items if isinstance(item, dict) and item.get('id')]
     return (view.get('now'), {i['id']: i.get('blocked_since') for i in items if i.get('state') == 'blocked'},
-            {i['id']: i.get('ended_at') for i in items if i.get('state') == 'done' and not i.get('quiet')})
+            {i['id']: i.get('ended_at') for i in items if i.get('state') in ('done', 'failed') and not i.get('quiet')})
 
 
 def cue(previous, current):

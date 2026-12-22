@@ -74,10 +74,10 @@ on the sound and nothing else; every other option is off until you add it. Resta
 |---|---|
 | `"lang": "pt-BR"` | Words on screen. `en` (default) or `pt-BR`. |
 | `"sound": true` | The tablet plays two rising notes when a session finishes its turn, four alternating notes when one needs you. Silent 23:00 to 07:00. Kiosk browsers play it unprompted; an ordinary browser stays silent until you tap the page once. Set to `false` to mute. |
-| `"codex": true` | Also lists Codex threads, read from Codex's own index on this computer. Shows each thread's name and title (the first line of your first message). |
+| `"codex": true` | Also lists Codex threads, read from Codex's own index on this computer. Shows each thread's name and title (the first line of your first message), when Codex has a question open for you, and when a turn broke off and why. |
 | `"chatgpt": true` | Also lists ChatGPT conversations, read from the ChatGPT desktop app's own sidebar catalogue, log and id table on this computer. Title and state only. |
 | `"antigravity": true` | Also lists Antigravity (Gemini) conversations, read from the app's own index. |
-| `"answers": true` | Shows one line of the agent's own words: the question a finished Claude or Codex turn ended with (or its first line), and the text of a question Claude is asking. Off by default because anyone on your Wi-Fi can read the board. |
+| `"answers": true` | Shows one line of the agent's own words: the question a finished Claude or Codex turn ended with (or its first line), and the text of a question Claude or Codex is asking. Off by default because anyone on your Wi-Fi can read the board. |
 | `"usage": true` | Shows your Claude plan usage, plus one number each for ChatGPT and Gemini when those are turned on. Needs the CodexBar app's command-line tool. |
 | `"roster": ["claude", "chatgpt", "codex", "gemini"]` | Which agents are always listed, in order. Set `available_agents` to the same list. |
 | `"tablet": {"serial": "..."}` | For an Android tablet reachable over ADB: sets the backlight to match the screen and reloads the page if it goes silent. |
@@ -91,13 +91,17 @@ ChatGPT has no hook, so the board can only repeat what its desktop app logs.
 Turns in Work mode started on this computer show as running and then finished.
 For other chats, or ones used on a phone, the app often reports only the
 finished answer, so they may go straight to "Your turn".
+
+Codex questions show from the moment it asks until it reads your answer. Its
+requests for permission to run a command do not show: nothing on disk says that
+one is open.
 Tapping a ChatGPT, Codex or
 Antigravity row is new and has had little testing.
 
 ChatGPT, Codex, Antigravity, plan usage and tap-to-open read files and formats that
 belong to other apps and can change without notice. They were working with
-Codex CLI 0.172, Antigravity 2.35 and the Claude desktop app as of November
-2026, and with the ChatGPT desktop app as of December 2026. When one of them stops matching, that part shows nothing; the rest keeps
+Antigravity 2.35 and the Claude desktop app as of November 2026, and with
+Codex CLI 0.179 and the ChatGPT desktop app as of December 2026. When one of them stops matching, that part shows nothing; the rest keeps
 working.
 
 ## Privacy and safety

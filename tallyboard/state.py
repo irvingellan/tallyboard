@@ -14,7 +14,7 @@ VIEW_VERSION = 1
 DEFAULTS = {
     'done_ttl': 300,          # a finished job stays on screen this long, then IDLE
     'interrupted_ttl': 120,
-    'failed_ttl': 1800,       # a failure nobody can acknowledge on a read-only screen
+    'failed_ttl': 1800,       # how long a failure keeps the main area of an otherwise idle screen
     'failed_headline': 180,   # a failure outranks running work only this long
     'alert_strong_s': 180,    # full amber alert lasts this long after the last state change
     'recent_window': 86400,
@@ -126,7 +126,7 @@ _FAILURE_FAMILIES = (
     (re.compile(r"\b(timed? ?out|timeout|ETIMEDOUT|deadline exceeded)\b", re.I), '@err_timeout'),
     (re.compile(r"\b(ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|network|connection (refused|reset|closed)|fetch failed|socket hang up)\b", re.I), '@err_network'),
     (re.compile(r"\b(permission denied|EACCES|EPERM|operation not permitted|sandbox)\b", re.I), '@err_denied'),
-    (re.compile(r"\b(50[0-4]|overloaded|internal server error|service unavailable|bad gateway)\b", re.I), '@err_service'),
+    (re.compile(r"\b(50[0-4]|overloaded|at capacity|internal server error|service unavailable|bad gateway)\b", re.I), '@err_service'),
 )
 _QUOTED_MODEL = re.compile(r"['\"]([A-Za-z0-9][A-Za-z0-9._:-]{2,40})['\"]\s+model|model\s+['\"]([A-Za-z0-9][A-Za-z0-9._:-]{2,40})['\"]", re.I)
 
@@ -251,7 +251,7 @@ def from_dropin(record, now, config=None):
     elif state != 'running':
         item['ended_at'] = parse_time(record.get('ended_at')) or updated
         item['detail'] = None
-        item['awaiting'] = state == 'done' and record.get('awaiting') is True
+        item['awaiting'] = state in ('done', 'failed') and record.get('awaiting') is True
         item['quiet'] = record.get('quiet') is True
         item['ask'], item['said'] = clean(record.get('ask'), 220), clean(record.get('said'), 220)
         if started is not None and item['ended_at'] >= started:
