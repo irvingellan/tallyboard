@@ -150,6 +150,7 @@ i { font-style: normal; }
 .row.aw .rd { white-space: normal; max-height: 6.4vh; line-height: 3.2vh; font-size: 2.5vh; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .row.ask .rd, #idleWait .row.ask .rd { color: #c3aeff; }
 .row.aw.ask .dot { border-color: #b79cff; background: #b79cff; }
+.row.aw.s-failed .dot { border-color: #ff5a52; background: #ff5a52; }
 
 /* next appointment, on top of any agent screen */
 #nextUp { margin-left: 1vh; font-size: 2.8vh; letter-spacing: 0; text-transform: none; color: #a1a1aa; }
@@ -237,6 +238,28 @@ i { font-style: normal; }
 .m-blocked .s-blocked .dot { background: #1c1303; }
 .m-blocked .as, .m-blocked .s-idle .an, .m-blocked .s-blocked .rt { color: #1c1303; }
 .m-blocked .s-idle .as { color: #6b4a0c; }
+
+/* ---------- YOUR TURN, all of it: two piles, opened with a tap ---------- */
+.more { float: right; letter-spacing: 0.02em; text-transform: none; font-size: 2.4vh; color: #ffb020; }
+#all { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #000; }
+.m-all #all { display: block; }
+.m-all #usage { display: none; }
+#allBar { position: absolute; top: 0; left: 3.5vw; right: 3.5vw; height: 13vh; line-height: 13vh; font-size: 4.4vh; color: #f2f2f3; white-space: nowrap; }
+#allHint { margin-left: 2vw; font-size: 2.4vh; color: #85858e; }
+#allClose, #allClear { float: right; border: 1px solid #26262b; border-radius: 1.2vh; background: #17171a; color: #f2f2f3; }
+#allClose { margin-top: 2.7vh; height: 7.4vh; line-height: 7.4vh; padding: 0 3.6vh; font-size: 2.8vh; }
+#allClear { margin-top: -1.7vh; height: 6.4vh; line-height: 6.4vh; padding: 0 2.6vh; font-size: 2.5vh; letter-spacing: 0; text-transform: none; }
+#allClear.sure { background: #1a1300; border-color: #5c4400; color: #ffc94d; }
+.col { position: absolute; top: 13vh; bottom: 0; width: 44.5vw; }
+#colNeeds { left: 3.5vw; }
+#colDone { right: 3.5vw; }
+.col .rh { height: 5vh; line-height: 3vh; margin: 0; padding-top: 2.6vh; border-color: #26262b; font-size: 2.2vh; letter-spacing: 0.14em; color: #a1a1aa; }
+.pile { position: absolute; top: 8.4vh; bottom: 0; left: 0; right: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
+.pile .row { padding-top: 1.3vh; padding-bottom: 1.3vh; border-bottom: 1px solid #17171a; }
+.pile .row .dot { top: 2.4vh; }
+.pile .row .rn { font-size: 3.2vh; color: #f2f2f3; }
+#allDone .row .rd { display: block; max-height: 3.2vh; white-space: nowrap; }
+.pile .none { padding: 2vh 0; font-size: 2.8vh; color: #85858e; }
 
 /* ---------- ACTION REQUIRED, ambient: same amber signal, minutes later.
    Dark again so it can sit in peripheral vision for an hour, but the wide

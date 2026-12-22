@@ -10,6 +10,7 @@ import re
 from datetime import datetime, timezone
 
 VIEW_VERSION = 1
+MAX_MORE = 60  # waiting sessions sent beyond the few the rail has room for
 
 DEFAULTS = {
     'done_ttl': 300,          # a finished job stays on screen this long, then IDLE
@@ -356,7 +357,8 @@ def build_view(items, now, config=None, demo=None, memory=None):
             'projects': len({i['project'] for i in live if i['project']}),
         },
         'queue': [i for i in live if i is not focus][:5],
-        'awaiting': awaiting[:5],
+        'awaiting': awaiting[:5],  # a page loaded before an update refuses more, and would never reload
+        'awaiting_more': [{k: v for k, v in i.items() if v is not None} for i in awaiting[5:5 + MAX_MORE]],
         'recent': [i for i in recent if i is not focus and not any(i is a for a in awaiting)][:4],
         'demo': demo,
     }

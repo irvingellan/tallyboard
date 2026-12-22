@@ -98,9 +98,28 @@ class Console:
         self.opener = opener or (lambda *what: subprocess.run(['/usr/bin/open'] + list(what), timeout=10, check=False))
         self.tablet_seen = None  # monotonic time of the last LAN poll, for the tablet minder
         self.build = build_id()
-        self.dismissed = {}  # item id -> the ended_at the person waved away; a new turn brings it back
+        self.dismissed_path = Path(config_path).parent / 'dismissed.json' if config_path else None
+        self.dismissed = self.load_dismissed()  # item id -> the ended_at the person waved away; a new turn brings it back
         self.lock = threading.Lock()
         self.recorder = day.Recorder(Path(config_path).parent / 'turns.jsonl') if config_path else None
+
+    def load_dismissed(self):
+        try:
+            kept = json.loads(self.dismissed_path.read_text(encoding='utf-8')).items()
+        except (OSError, ValueError, AttributeError):
+            return {}
+        return {key: at for key, at in kept if isinstance(at, (int, float))}
+
+    def save_dismissed(self):
+        """Ids and times only, so a restart does not bring back what was waved off."""
+        if not self.dismissed_path:
+            return
+        fresh = self.dismissed_path.with_suffix('.new')
+        try:
+            fresh.write_text(json.dumps(self.dismissed), encoding='utf-8')
+            fresh.replace(self.dismissed_path)
+        except OSError:
+            pass
 
     def focus(self, item_id):
         """Touch on the tablet: bring that session's window forward on this Mac.
@@ -127,7 +146,9 @@ class Console:
         for item in self.collector.snapshot():
             if item['id'] == item_id and item.get('awaiting'):
                 with self.lock:
+                    self.dismissed = {key: at for key, at in self.dismissed.items() if self.clock() - at < 86400}
                     self.dismissed[item_id] = item['ended_at']
+                    self.save_dismissed()
                 return True
         return False
 
@@ -150,8 +171,6 @@ class Console:
             with self.lock:
                 if self.recorder:
                     self.recorder.note(items)
-                live = set(item['id'] for item in items)
-                self.dismissed = {key: at for key, at in self.dismissed.items() if key in live}
                 items = [dict(item, awaiting=False) if item.get('awaiting') and self.dismissed.get(item['id']) == item['ended_at'] else item
                          for item in items]
                 view = build_view(items, now, config, memory=self.memory)

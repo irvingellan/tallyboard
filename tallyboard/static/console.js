@@ -23,6 +23,8 @@
       failed: 'failed', interrupted: 'interrupted',
       lost: 'no connection to the computer · reconnecting', connecting: 'connecting', online: 'online',
       s_active: 'active', s_agents: 'Agents', s_queue: 'Also in progress', s_recent: 'Recent', s_turn: 'Your turn',
+      see_all: 'see all {n}', needs: 'Need an answer', only_done: 'Only finished', no_needs: 'Nothing to answer', no_done: 'Nothing here',
+      clear: 'Clear {n}', clear_sure: 'Tap again to clear {n}', close: 'Close', all_hint: 'Tap to open on the computer, hold to take off the list',
       thinking: 'Thinking', command: 'Running a command', editing: 'Editing {a}', editing_files: 'Editing files', reading: 'Reading {a}', reading_files: 'Reading files',
       searching: 'Searching', web: 'Searching the web', subagent: 'Handing off to a sub-agent', connector: 'Using a connector', using: 'Using {a}',
       browser: 'Using the browser', chrome: 'Using Chrome', computer: 'Using the computer',
@@ -51,6 +53,8 @@
       failed: 'falhou', interrupted: 'interrompido',
       lost: 'sem conexão com o computador · reconectando', connecting: 'conectando', online: 'online',
       s_active: 'ativos', s_agents: 'Agentes', s_queue: 'Também em andamento', s_recent: 'Recentes', s_turn: 'Sua vez',
+      see_all: 'ver as {n}', needs: 'Precisam de resposta', only_done: 'Só terminaram', no_needs: 'Nada para responder', no_done: 'Nada aqui',
+      clear: 'Limpar {n}', clear_sure: 'Toque de novo para limpar {n}', close: 'Fechar', all_hint: 'Toque para abrir no computador, segure para tirar da lista',
       thinking: 'Pensando', command: 'Rodando um comando', editing: 'Editando {a}', editing_files: 'Editando arquivos', reading: 'Lendo {a}', reading_files: 'Lendo arquivos',
       searching: 'Procurando', web: 'Pesquisando na web', subagent: 'Delegando a um subagente', connector: 'Usando um conector', using: 'Usando {a}',
       browser: 'Usando o navegador', chrome: 'Usando o Chrome', computer: 'Usando o computador',
@@ -223,11 +227,21 @@
     return sub;
   }
 
+  /* Everything that waits for you, in two piles: what needs an answer, what only finished. */
+  function piles(v) {
+    var all = (v.awaiting || []).concat(v.awaiting_more || []), live = [v.focus].concat(v.queue || []), out = { needs: [], done: [] }, i;
+    function since(item) { return (item.state === 'blocked' ? item.blocked_since : item.ended_at) || 0; }
+    for (i = 0; i < live.length; i++) if (live[i] && (live[i].awaiting || live[i].state === 'blocked')) all.push(live[i]);
+    all.sort(function (a, b) { return since(b) - since(a); });
+    for (i = 0; i < all.length; i++) out[all[i].state === 'done' && !all[i].ask ? 'done' : 'needs'].push(all[i]);
+    return out;
+  }
+
   function rowsHtml(items, live) {
     var html = '', i, it, at, name, sub;
     for (i = 0; i < items.length; i++) {
       it = items[i]; name = rowName(it); sub = rowSub(it, name);
-      at = live ? (it.state === 'blocked' ? it.blocked_since : it.started_at) : it.ended_at;
+      at = it.state === 'blocked' ? it.blocked_since : live ? it.started_at : it.ended_at;
       html += '<div class="row s-' + esc(it.state) + (it.state === 'blocked' && it.reason_kind === 'input' ? ' q' : '') + (it.awaiting ? ' aw' : '') + (it.ask ? ' ask' : '') + '"' + touchAttr(it) + (it.awaiting ? ' data-aw="' + esc(it.id) + '"' : '') + '><i class="dot"></i><span class="rt" data-live="' + (live ? 1 : 0) +
         '" data-at="' + (at || '') + '"></span><span class="rn">' + esc(name) + '</span>' +
         (sub ? '<div class="rd">' + esc(sub) + '</div>' : '') + '</div>';
@@ -258,7 +272,7 @@
     } catch (e) {}
   }
   function needs(v) {
-    var out = { at: v.now, blocked: {}, done: {} }, lists = [[v.focus], v.queue, v.recent, v.awaiting || []], i, j, it;
+    var out = { at: v.now, blocked: {}, done: {} }, lists = [[v.focus], v.queue, v.recent, v.awaiting || [], v.awaiting_more || []], i, j, it;
     for (i = 0; i < lists.length; i++) for (j = 0; j < lists[i].length; j++) {
       it = lists[i][j];
       if (!it || !it.id || it.quiet) continue;
@@ -386,6 +400,7 @@
     }
     if (next.mode !== 'idle' && !itemOk(next.focus)) return false;
     if (next.awaiting != null) { if (!Array.isArray(next.awaiting) || next.awaiting.length > 5) return false; lists.push(next.awaiting); }
+    if (next.awaiting_more != null) { if (!Array.isArray(next.awaiting_more) || next.awaiting_more.length > 60) return false; lists.push(next.awaiting_more); }
     if (next.agents.length > 32 || next.queue.length > 5 || next.recent.length > 4) return false;
     for (i = 0; i < next.agents.length; i++) if (!next.agents[i] || typeof next.agents[i].state !== 'string') return false;
     for (i = 0; i < lists.length; i++) for (j = 0; j < lists[i].length; j++) if (!itemOk(lists[i][j])) return false;
@@ -396,7 +411,7 @@
     validView: validView, pad: pad, esc: esc, clock: clock, dateLine: dateLine, timer: timer, ago: ago, duration: duration,
     checksText: checksText, isNight: isNight, cue: cue, needs: needs, usageHtml: usageHtml, agendaHtml: agendaHtml, whenLabel: whenLabel, setLang: setLang, LANG: LANG, say: say, metaCells: metaCells, focusClock: focusClock,
     headline: headline, stepNow: stepNow, planHtml: planHtml, nextUpHtml: nextUpHtml, dayHtml: dayHtml, dayText: dayText, untilLabel: untilLabel,
-    expireFraction: expireFraction, agentsHtml: agentsHtml, rowsHtml: rowsHtml
+    expireFraction: expireFraction, agentsHtml: agentsHtml, rowsHtml: rowsHtml, piles: piles
   };
   root.Tallyboard = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -406,7 +421,8 @@
   var el = {}, ids = ['idleClock', 'idleDate', 'idleLinkText', 'drift', 'topClock', 'demoTag', 'fTagText', 'fDetail', 'usage', 'idleAgenda',
     'fHead', 'fWho', 'fTitle', 'fAsk', 'fPlan', 'nextUp', 'dayLine', 'dayText', 'dayBar', 'fReason', 'fRaw', 'fTime', 'fTimeLabel', 'fMeta', 'cActive', 'cWaiting', 'cWaitingCell', 'cDay',
     'agents', 'queue', 'queueHead', 'recent', 'recentHead', 'expireBar', 'rail', 'brand', 'awaiting', 'awaitHead',
-    'idleAwaiting', 'focus', 'idle'];
+    'idleAwaiting', 'focus', 'idle', 'idleMore', 'awaitMore', 'allHint', 'needsHead', 'allNeeds', 'doneHead', 'allDone', 'allClear'];
+  var opened = false, openTimer = null, armed = null;  /* the whole list; what a second tap would clear */
   var view = null, rev = null, build = null, offsetMs = 0, tzMs = 0, lastOk = 0, failures = 0, lost = false;
   function localTime() { return root.performance && typeof root.performance.now === 'function' ? root.performance.now() : Date.now(); }
   var loadedAt = localTime(), driftMinute = -1, lastBrightness = null, bodyClass = '', xhr = null;
@@ -430,7 +446,7 @@
 
   function paintBody() {
     var mode = lost || !view ? 'idle' : view.mode;
-    var cls = 'm-' + (mode === 'blocked' && view.alert === 'ambient' ? 'wait' : mode) + (lost ? ' lost' : !view ? ' boot' : '') +
+    var cls = opened && view && !lost ? 'm-all' : 'm-' + (mode === 'blocked' && view.alert === 'ambient' ? 'wait' : mode) + (lost ? ' lost' : !view ? ' boot' : '') +
       (view && view.demo ? ' demo' : '') + (view && isNight(nowMs() + tzMs) ? ' night' : '') + (view && !lost && view.awaiting && view.awaiting.length ? ' has-wait' : '') +
       (mode === 'blocked' && view.focus && view.focus.reason_kind === 'input' ? ' k-input' : '') +
       (mode === 'done' && view.focus && view.focus.ask ? ' k-ask' : '') + (mode === 'running' && view.focus && view.focus.plan ? ' k-plan' : '');
@@ -489,9 +505,62 @@
     }
   }
 
+  /* The rail has room for a few: say how many there are when some do not fit. */
+  function countMore() {
+    var all = piles(view), n = all.needs.length + all.done.length, hint = fill(L.see_all, { n: n });
+    text(el.awaitMore, el.awaiting.childNodes && el.awaiting.childNodes.length < n ? hint : '');
+    text(el.idleMore, (view.awaiting || []).length < n ? hint : '');
+  }
+
+  function paintList() {
+    var all = piles(view), n = armed ? armed.ids.length : all.done.length;
+    text(el.allHint, view.touch ? L.all_hint : '');
+    text(el.needsHead, L.needs + ' · ' + all.needs.length);
+    text(el.doneHead, L.only_done + ' · ' + all.done.length);
+    html(el.allNeeds, rowsHtml(all.needs, false) || '<div class="none">' + esc(L.no_needs) + '</div>');
+    html(el.allDone, rowsHtml(all.done, false) || '<div class="none">' + esc(L.no_done) + '</div>');
+    text(el.allClear, fill(armed ? L.clear_sure : L.clear, { n: n }));
+    el.allClear.className = armed ? 'sure' : '';
+    show(el.allClear, view.touch && n);
+  }
+
+  function disarm() { if (armed) { clearTimeout(armed.timer); armed = null; } }
+
+  /* It closes by itself: the board must not stay on a list nobody is reading. */
+  function keepOpen() { clearTimeout(openTimer); openTimer = setTimeout(function () { openList(false); }, 60000); }
+
+  function openList(on) {
+    disarm();
+    clearTimeout(openTimer);
+    opened = !!(on && view && !lost);
+    if (opened) { paintList(); keepOpen(); }
+    tick();
+    if (!opened && view) { render(); if (view.mode !== 'idle') fitRail(); countMore(); }  /* what is hidden cannot be measured */
+  }
+
+  /* Clears what only finished, never a question; the second tap takes exactly what the first one counted. */
+  function clearDone() {
+    var done, i, ids = [], counted;
+    if (!opened || !view.touch) return;
+    done = piles(view).done;
+    if (armed) {
+      counted = armed.ids;
+      disarm();
+      for (i = 0; i < done.length; i++) if (counted.indexOf(done[i].id + ' ' + done[i].ended_at) >= 0) send('/api/dismiss', done[i].id);
+      html(el.allDone, '');
+      text(el.allClear, '');
+      return;
+    }
+    for (i = 0; i < done.length; i++) ids.push(done[i].id + ' ' + done[i].ended_at);
+    if (!ids.length) return;
+    armed = { ids: ids, timer: setTimeout(function () { armed = null; if (opened) paintList(); }, 5000) };
+    paintList();
+  }
+
   function tick() {
     var ms = nowMs(), shown = ms + tzMs, nowS = ms / 1000, mode, fc, nodes, i, at, minute;
     if (!lost && localTime() - (lastOk || loadedAt) > LOST_MS) lost = true;
+    if (lost && opened) { opened = false; rev = null; disarm(); }  /* draw it all again when the computer is back */
     mode = paintBody();
     if (view) {  /* the time comes from the computer: before its first answer there is none to show */
       text(el.idleClock, clock(shown));
@@ -543,11 +612,13 @@
     text(el.cDay, next.day && isFinite(next.day.worked_s) ? shortHours(next.day.worked_s) : '–');
     var now = needs(next), ring = cue(heard, now);
     heard = now;
+    if (ring === 'blocked' && opened) { opened = false; disarm(); }  /* something needs you now: show that instead */
     if (ring && next.chime && !isNight(nowMs() + tzMs)) chime(ring);
     var fresh = next.rev !== rev;
-    if (fresh) { rev = next.rev; render(); }
+    if (fresh) { rev = next.rev; render(); if (opened) paintList(); }
     tick();
     if (fresh && next.mode !== 'idle') fitRail();
+    if (fresh) countMore();
     brightness(next.mode);
     return true;
   }
@@ -581,11 +652,12 @@
   }
 
   /* Hold a "Sua vez" row to wave it away: it only leaves the list, nothing else changes. */
-  var holdTimer = null, heldAt = 0;
+  var holdTimer = null, heldAt = -1200;
   function holdEnd() { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } }
   function holdStart(event) {
     var node = event.target, id = null;
     holdEnd();
+    if (opened) keepOpen();
     while (node && node !== document.body && !(id = node.getAttribute && node.getAttribute('data-aw'))) node = node.parentNode;
     if (!id || !view || !view.touch) return;
     holdTimer = setTimeout(function () {
@@ -595,11 +667,13 @@
     }, 800);
   }
 
-  /* A tap asks the Mac to bring that session forward. */
+  /* A tap brings that session forward on the computer, or opens the whole list. */
   function onTap(event) {
-    var node = event.target, id = null;
+    var node = event.target, id = null, act = null;
     if (localTime() - heldAt < 1200) return;  /* the click that ends a hold is not a tap */
-    while (node && node !== document.body && !(id = node.getAttribute && node.getAttribute('data-id'))) node = node.parentNode;
+    while (node && node !== document.body && !(id = node.getAttribute && node.getAttribute('data-id')) && !(act = node.getAttribute && node.getAttribute('data-do'))) node = node.parentNode;
+    if (act === 'clear') return clearDone();
+    if (act) return openList(act === 'open');
     if (!id || !view || !view.touch) return;
     node.className += ' tap';
     setTimeout(function () { node.className = node.className.replace(' tap', ''); }, 700);

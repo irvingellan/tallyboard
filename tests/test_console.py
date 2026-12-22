@@ -458,6 +458,38 @@ class HookTest(unittest.TestCase):
             self.assertEqual(len(console.state()['awaiting']), 1)
             self.assertFalse(make().dismiss('dropin:claude:s9'))
 
+    def test_every_waiting_session_reaches_the_page_and_an_old_page_still_reads_the_answer(self):
+        many = [from_dropin({'agent': 'claude', 'session': 's%d' % n, 'state': 'done', 'updated_at': NOW - 600 - n, 'awaiting': True, 'ask': 'Ok?' if n == 60 else None}, NOW) for n in range(70)]
+        view = build_view(many, NOW)
+        self.assertEqual((len(view['awaiting']), len(view['awaiting_more']), view['counts']['awaiting']), (5, 60, 70))  # a page loaded before an update takes 5 at most
+        self.assertEqual((view['awaiting'][0]['ask'], view['awaiting_more'][0]['state']), ('Ok?', 'done'))
+        self.assertNotIn(None, view['awaiting_more'][0].values())  # sent every few seconds: only what is filled in
+        self.assertEqual(build_view([], NOW)['awaiting_more'], [])
+
+    def test_a_row_waved_off_stays_off_after_a_restart_and_a_source_that_blinks(self):
+        rows = lambda *ids: [from_dropin({'agent': 'claude', 'session': n, 'state': 'done', 'updated_at': NOW - 600, 'awaiting': True}, NOW) for n in ids]
+        with tempfile.TemporaryDirectory() as folder:
+            feed = [rows('a', 'b')]
+
+            class Fixed:
+                def snapshot(self): return feed[0]
+
+            make = lambda: server.Console(Fixed(), config_path=Path(folder) / 'config.json', clock=lambda: NOW, allow_focus=True)
+            shown = lambda console: [i['id'].split(':')[-1] for i in console.state()['awaiting']]
+            console = make()
+            self.assertTrue(console.dismiss('dropin:claude:a'))
+            feed[0] = []
+            console.state()
+            feed[0] = rows('a', 'b')
+            self.assertEqual((shown(console), shown(make())), (['b'], ['b']))
+            (Path(folder) / 'dismissed.json').write_text('{"dropin:claude:a": "x", "y": [')
+            self.assertEqual(shown(make()), ['a', 'b'])  # a damaged file only forgets
+            (Path(folder) / 'dismissed.json').write_text(json.dumps({'old': NOW - 90000, 'odd': 'x', 'dropin:claude:a': NOW - 600}))
+            console = make()
+            self.assertEqual(shown(console), ['b'])
+            console.dismiss('dropin:claude:b')
+            self.assertEqual(sorted(json.loads((Path(folder) / 'dismissed.json').read_text())), ['dropin:claude:a', 'dropin:claude:b'])
+
     def test_hook_marks_your_turn_and_finds_the_desktop_session(self):
         event = lambda name, **extra: dict({'hook_event_name': name, 'session_id': 'cli-1', 'cwd': str(HERE)}, **extra)
         done = self.hook.apply(event('Stop'), self.hook.apply(event('UserPromptSubmit', prompt='Go'), None, NOW), NOW + 5)

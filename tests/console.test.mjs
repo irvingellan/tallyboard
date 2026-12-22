@@ -25,7 +25,7 @@ test('the page stays inside what an Android 5.1 WebView parses', () => {
 test('the page is read-only and loads nothing from the internet', () => {
   // the only writes: a tap brings a session forward, a hold waves one off the list
   assert.deepEqual(source.match(/\.open\('[A-Z]+', [^)]*/g), [".open('GET', '/api/state?t=' + Date.now(", ".open('POST', path + '?id=' + encodeURIComponent(id"]);
-  assert.deepEqual(source.match(/send\('\/api\/[a-z]+'/g), ["send('/api/dismiss'", "send('/api/focus'"]);
+  assert.deepEqual(source.match(/send\('\/api\/[a-z]+'/g), ["send('/api/dismiss'", "send('/api/dismiss'", "send('/api/focus'"]);
   assert.equal(/https?:\/\//.test(source + read('index.html') + read('console.css')), false);
 });
 
@@ -148,4 +148,26 @@ test('a failure rings, says why, and counts as your turn', () => {
   assert.equal(fc.cue(seen(at + 3, broke), seen(at + 6, broke)), null);
   assert.match(fc.rowsHtml([broke], false), /class="rd">Codex · falhou · Limite de uso atingido</);
   assert.match(fc.rowsHtml([{ ...broke, reason: null }], false), /class="rd">Codex · falhou · fix the scraper</);
+});
+
+test('the whole list is two piles, newest first: what needs an answer, what only finished', () => {
+  const done = (id, ended_at, extra) => ({ id, state: 'done', awaiting: true, ended_at, ...extra });
+  const got = fc.piles({ mode: 'done', focus: done('new', 9, { ask: 'Ok?' }), awaiting: [done('a', 2, { ask: 'Go?' }), done('b', 5)], awaiting_more: [done('c', 7), done('d', 8, { state: 'failed' })] });
+  assert.deepEqual([Array.from(got.needs, i => i.id), Array.from(got.done, i => i.id)], [['new', 'd', 'a'], ['c', 'b']]);
+  assert.deepEqual(Array.from(fc.piles({ mode: 'idle', focus: null }).done), []);
+  const asks = { id: 'perm', state: 'blocked', blocked_since: 6 };  // counted in the number, so it is in the list
+  const blocked = fc.piles({ mode: 'blocked', focus: asks, queue: [{ id: 'p2', state: 'blocked', blocked_since: 3 }, { id: 'busy', state: 'running', started_at: 1 }], awaiting: [done('a', 4, { ask: 'Go?' })] });
+  assert.deepEqual([Array.from(blocked.needs, i => i.id), blocked.done.length], [['perm', 'a', 'p2'], 0]);
+  assert.match(fc.rowsHtml([asks], false), /data-live="0" data-at="6"/);
+  const view = { v: 1, now: 1, rev: '1', build: 'b', mode: 'idle', counts: { active: 0, waiting: 0, done: 0, projects: 0 }, agents: [], queue: [], recent: [] };
+  assert.equal(fc.validView({ ...view, awaiting_more: [done('a', 1)] }), true);
+  for (const bad of [{}, [{ state: 'odd' }], Array(61).fill(done('a', 1))]) assert.equal(fc.validView({ ...view, awaiting_more: bad }), false);
+});
+
+test('a session that finishes behind five questions still rings', () => {
+  const q = n => ({ id: 'q' + n, state: 'done', ended_at: 100 + n, ask: 'Ok?' });
+  const base = { now: 1000, queue: [], recent: [], awaiting: [1, 2, 3, 4, 5].map(q) };
+  const before = fc.needs({ ...base, awaiting_more: [] });
+  assert.equal(fc.cue(before, fc.needs({ ...base, now: 1002, awaiting_more: [{ id: 'new', state: 'done', ended_at: 1001 }] })), 'turn');
+  assert.equal(fc.cue(before, fc.needs({ ...base, now: 1002, awaiting_more: [{ id: 'old', state: 'done', ended_at: 50 }] })), null);
 });
