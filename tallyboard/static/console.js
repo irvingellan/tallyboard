@@ -204,20 +204,32 @@
     return html;
   }
 
+  /* A row's first line: which conversation. */
+  function rowName(it) { return it.session_title || (projectName(it) ? who(it) : headline(it)); }
+
+  function dotted(lead, rest) { return lead + (rest ? ' · ' + rest : ''); }
+
+  /* Its second line: what is going on there, without repeating the first. */
+  function rowSub(it, name) {
+    var step = it.state === 'running' ? stepNow(it.plan) : null, sub = it.title === name ? '' : it.title;
+    if (it.state === 'blocked') sub = say(it.reason);
+    else if (it.state === 'running' && it.detail) sub = say(it.detail);
+    else if (it.state === 'failed') sub = dotted(L.failed, sub);
+    else if (it.state === 'interrupted') sub = dotted(L.interrupted, sub);
+    if (step) sub = dotted(fill(L.step, { a: step.n, b: step.of }), step.t);
+    else if (it.ask || it.said) sub = it.ask || it.said;
+    else if (it.session_title && projectName(it)) sub = dotted(projectName(it), sub);
+    if (it.agent !== 'claude' && it.agent_label && it.agent_label !== name && (it.session_title || !projectName(it))) sub = dotted(it.agent_label, sub);
+    return sub;
+  }
+
   function rowsHtml(items, live) {
-    var html = '', i, it, at, sub, step;
+    var html = '', i, it, at, name, sub;
     for (i = 0; i < items.length; i++) {
-      it = items[i]; step = it.state === 'running' ? stepNow(it.plan) : null;
+      it = items[i]; name = rowName(it); sub = rowSub(it, name);
       at = live ? (it.state === 'blocked' ? it.blocked_since : it.started_at) : it.ended_at;
-      sub = it.state === 'blocked' ? say(it.reason) : it.state === 'running' && it.detail ? say(it.detail) : it.title;
-      if (it.state === 'failed') sub = L.failed + (sub ? ' · ' + sub : '');
-      if (it.state === 'interrupted') sub = L.interrupted + (sub ? ' · ' + sub : '');
-      if (step) sub = fill(L.step, { a: step.n, b: step.of }) + ' · ' + step.t;
-      else if (it.ask || it.said) sub = it.ask || it.said;
-      else if (it.session_title && projectName(it)) sub = projectName(it) + (sub ? ' · ' + sub : '');
-      if (it.agent !== 'claude' && it.agent_label && (it.session_title || !projectName(it))) sub = it.agent_label + (sub ? ' · ' + sub : '');
       html += '<div class="row s-' + esc(it.state) + (it.state === 'blocked' && it.reason_kind === 'input' ? ' q' : '') + (it.awaiting ? ' aw' : '') + (it.ask ? ' ask' : '') + '"' + touchAttr(it) + (it.awaiting ? ' data-aw="' + esc(it.id) + '"' : '') + '><i class="dot"></i><span class="rt" data-live="' + (live ? 1 : 0) +
-        '" data-at="' + (at || '') + '"></span><span class="rn">' + esc(it.session_title || (projectName(it) ? who(it) : headline(it))) + '</span>' +
+        '" data-at="' + (at || '') + '"></span><span class="rn">' + esc(name) + '</span>' +
         (sub ? '<div class="rd">' + esc(sub) + '</div>' : '') + '</div>';
     }
     return html;
@@ -246,18 +258,20 @@
     } catch (e) {}
   }
   function needs(v) {
-    var out = { blocked: {}, done: {} }, lists = [[v.focus], v.queue, v.recent, v.awaiting || []], i, j, it;
+    var out = { at: v.now, blocked: {}, done: {} }, lists = [[v.focus], v.queue, v.recent, v.awaiting || []], i, j, it;
     for (i = 0; i < lists.length; i++) for (j = 0; j < lists[i].length; j++) {
       it = lists[i][j];
-      if (it && it.id && !it.quiet && (it.state === 'blocked' || it.state === 'done')) out[it.state][it.id] = 1;
+      if (it && it.id && !it.quiet && (it.state === 'blocked' || it.state === 'done')) out[it.state][it.id] = (it.state === 'done' ? it.ended_at : it.blocked_since) || 1;
     }
     return out;
   }
+  /* Only the top of each list arrives: when a row leaves, an old one moves up. That one ended
+     long before the last look (60 s of slack for an app that reports late), so it is not news. */
   function cue(before, after) {
     var id;
     if (!before) return null;
-    for (id in after.blocked) if (!before.blocked[id]) return 'blocked';
-    for (id in after.done) if (!before.done[id]) return 'turn';
+    for (id in after.blocked) if (before.blocked[id] !== after.blocked[id]) return 'blocked';
+    for (id in after.done) if (before.done[id] !== after.done[id] && !(after.done[id] < before.at - 60)) return 'turn';
     return null;
   }
 
@@ -414,8 +428,8 @@
 
   function paintBody() {
     var mode = lost || !view ? 'idle' : view.mode;
-    var cls = 'm-' + (mode === 'blocked' && view.alert === 'ambient' ? 'wait' : mode) + (lost ? ' lost' : '') +
-      (view && view.demo ? ' demo' : '') + (isNight(nowMs() + tzMs) ? ' night' : '') + (view && !lost && view.awaiting && view.awaiting.length ? ' has-wait' : '') +
+    var cls = 'm-' + (mode === 'blocked' && view.alert === 'ambient' ? 'wait' : mode) + (lost ? ' lost' : !view ? ' boot' : '') +
+      (view && view.demo ? ' demo' : '') + (view && isNight(nowMs() + tzMs) ? ' night' : '') + (view && !lost && view.awaiting && view.awaiting.length ? ' has-wait' : '') +
       (mode === 'blocked' && view.focus && view.focus.reason_kind === 'input' ? ' k-input' : '') +
       (mode === 'done' && view.focus && view.focus.ask ? ' k-ask' : '') + (mode === 'running' && view.focus && view.focus.plan ? ' k-plan' : '');
     if (cls !== bodyClass) { bodyClass = cls; document.body.className = cls; }
@@ -477,9 +491,11 @@
     var ms = nowMs(), shown = ms + tzMs, nowS = ms / 1000, mode, fc, nodes, i, at, minute;
     if (!lost && localTime() - (lastOk || loadedAt) > LOST_MS) lost = true;
     mode = paintBody();
-    text(el.idleClock, clock(shown));
-    text(el.topClock, clock(shown));
-    text(el.idleDate, dateLine(shown));
+    if (view) {  /* the time comes from the computer: before its first answer there is none to show */
+      text(el.idleClock, clock(shown));
+      text(el.topClock, clock(shown));
+      text(el.idleDate, dateLine(shown));
+    }
     text(el.idleLinkText, lost ? L.lost : !view ? L.connecting : L.online);
 
     minute = Math.floor(shown / 60000);

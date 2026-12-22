@@ -1,9 +1,11 @@
 """What the board must never do: show secrets, crash on bad input, or serve samples unasked."""
+import http.client
 import json
 import math
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -12,7 +14,7 @@ from pathlib import Path
 APP = Path(__file__).resolve().parent.parent / 'tallyboard'
 sys.path.insert(0, str(APP))
 import server  # noqa: E402
-from sources import DropinSource  # noqa: E402
+from sources import Collector, DropinSource  # noqa: E402
 from state import build_view, clean, from_dropin, parse_time  # noqa: E402
 
 NOW = 1791230000
@@ -83,6 +85,38 @@ class SafetyTest(unittest.TestCase):
         finally:
             httpd.shutdown()
             httpd.server_close()
+
+    def test_a_tap_needs_the_page_header_a_known_host_and_a_real_session(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'a.json').write_text(json.dumps({
+                'agent': 'claude', 'session': 'a', 'state': 'done', 'awaiting': True, 'updated_at': time.time(), 'ended_at': time.time(),
+                'app_session': 'local_00000000-0000-0000-0000-000000000000'}))
+            opened = []
+            console = server.Console(Collector(DropinSource(folder), min_interval=0), allow_focus=True, opener=lambda *what: opened.append(what))
+            httpd = server.BoundedHTTPServer(('127.0.0.1', 0), server.make_handler(console, server.make_logger('/nonexistent')))
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+            def post(path, headers):
+                link = http.client.HTTPConnection('127.0.0.1', httpd.server_address[1], timeout=5)
+                try:
+                    link.request('POST', path, headers=headers)
+                    return link.getresponse().status
+                finally:
+                    link.close()
+            page = {'X-Tallyboard': '1'}
+            try:
+                for path in ('/api/focus', '/api/dismiss'):
+                    mine = path + '?id=dropin%3Aclaude%3Aa'
+                    self.assertEqual(post(mine, {}), 405)                                       # another site's form or image
+                    self.assertEqual(post(mine, dict(page, Host='evil.example')), 405)          # a name pointed at this computer
+                    self.assertEqual(post(path + '?id=dropin%3Aclaude%3Anobody', page), 404)
+                    self.assertEqual(opened, [])
+                self.assertEqual(post('/api/focus?id=dropin%3Aclaude%3Aa', page), 204)
+                self.assertEqual(opened, [('claude://claude.ai/epitaxy/local_00000000-0000-0000-0000-000000000000',)])
+                self.assertEqual(post('/api/dismiss?id=dropin%3Aclaude%3Aa', page), 204)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
 
 
 if __name__ == '__main__':

@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from sources import read_index
 from state import from_dropin
 
 HOME = Path('~/.gemini/antigravity').expanduser()
@@ -58,16 +59,18 @@ def folder(uris):
         return None
 
 
-def record_for(row, now, ran=False, alive=None):
-    """ran: this conversation was seen running since its last question. alive: its last sign of life."""
+def record_for(row, now, turn, alive=None):
+    """turn: what follow() knows about the last question. alive: the conversation's last sign of life."""
     ident, title, status, modified, asked, uris, source = row
     touched, asked_at = epoch(modified), epoch(asked)
     if touched is not None and alive:
         touched = max(touched, alive)
+    if touched is not None and status == IDLE:
+        touched = turn['ended']
     if touched is None or now - touched > RECENT_S:
         return None
     record = {'agent': 'gemini', 'session': ident, 'project': folder(uris), 'session_title': title or None,
-              'updated_at': now, 'started_at': asked_at or touched}
+              'updated_at': now, 'started_at': turn['since'] or touched}
     if status in RUNNING:
         if now - touched > SILENT_S:
             return None
@@ -75,10 +78,9 @@ def record_for(row, now, ran=False, alive=None):
     if status == WAITING:
         return dict(record, state='blocked', blocked_since=touched, reason_kind='input', reason='@agy_waiting')
     if status == IDLE and asked_at is not None and not source:  # a person started it, in the app
-        # Opening an old conversation also counts as a change. Unless it was seen running, how
-        # long it worked is unknown, and one asked about long ago is not news.
-        return dict(record, state='done', started_at=asked_at if ran else None, ended_at=touched, updated_at=touched, awaiting=True,
-                    quiet=not ran and touched - asked_at > SILENT_S)
+        # Unless it was seen running, how long it worked is unknown, and one asked about long ago is not news.
+        return dict(record, state='done', started_at=turn['since'] if turn['ran'] else None, ended_at=touched, updated_at=touched, awaiting=True,
+                    quiet=not turn['ran'] and touched - asked_at > SILENT_S)
     return None
 
 
@@ -86,7 +88,7 @@ class AntigravitySource:
     def __init__(self, config=None, home=HOME):
         self.config, self.home = config or {}, Path(home)
         self.links = {}
-        self.ran = {}  # conversation -> the question it was seen working on
+        self.turns = {}  # conversation -> {'asked', 'since', 'ended', 'ran'} for its last question
         self.waits = {}  # conversation -> since when a step of it waits for an answer
 
     def look(self, row):
@@ -110,47 +112,41 @@ class AntigravitySource:
 
     @staticmethod
     def _waiting(database):
-        link = sqlite3.connect('file:%s?mode=ro' % database, uri=True, timeout=1)
-        try:
-            return link.execute('select 1 from steps where status = ? and idx > (select max(idx) from steps) - 20 limit 1',
-                                (STEP_WAITING,)).fetchone() is not None
-        finally:
-            link.close()
+        return read_index(database, lambda link: link.execute(
+            'select 1 from steps where status = ? and idx > (select max(idx) from steps) - 20 limit 1', (STEP_WAITING,)).fetchone()) is not None
 
     def rows(self):
         database = self.home / 'conversation_summaries.db'
         if not database.exists():
             return []
-        try:
-            return self._query(database, 'mode=ro')
-        except sqlite3.OperationalError:
-            # Closed cleanly, a write-ahead index has no side files and cannot be opened
-            # read-only. With no -wal file there is nothing pending: read the file as it is.
-            if Path(str(database) + '-wal').exists():
-                raise
-            return self._query(database, 'immutable=1')
+        return read_index(database, lambda link: link.execute(
+            "select conversation_id, title, status, last_modified_time, last_user_input_time, workspace_uris, source "
+            "from conversation_summaries where parent_conversation_id = '' and agent_name = '' and killed = 0 "
+            "order by last_modified_time desc limit ?", (MAX_ROWS,)).fetchall())
 
-    @staticmethod
-    def _query(database, how):
-        link = sqlite3.connect('file:%s?%s' % (database, how), uri=True, timeout=1)
-        try:
-            return link.execute(
-                "select conversation_id, title, status, last_modified_time, last_user_input_time, workspace_uris, source "
-                "from conversation_summaries where parent_conversation_id = '' and agent_name = '' and killed = 0 "
-                "order by last_modified_time desc limit ?", (MAX_ROWS,)).fetchall()
-        finally:
-            link.close()
+    def follow(self, row, now):
+        """Opening a conversation also changes its time in the index, so the first end seen for a question stands."""
+        ident, status, asked = row[0], row[2], row[4]
+        turn = self.turns.get(ident)
+        if turn is None or turn['asked'] != asked:
+            turn = self.turns[ident] = {'asked': asked, 'since': epoch(asked), 'ended': None, 'ran': False}
+        if status in RUNNING or status == WAITING:
+            if turn['ran'] and turn['ended'] is not None:
+                turn['since'] = now  # it went on by itself: a new stretch, not hours of work
+            turn.update(ended=None, ran=True)
+        elif status == IDLE and turn['ended'] is None:
+            turn['ended'] = epoch(row[3])
+        return turn
 
     def read(self, now=None):
         """Raises sqlite3.Error when the index cannot be read, so the caller keeps its last answer."""
         now = time.time() if now is None else now
-        items, links = [], {}
-        for row in self.rows():
+        items, links, rows = [], {}, self.rows()
+        self.turns = {row[0]: self.turns[row[0]] for row in rows if row[0] in self.turns}
+        for row in rows:
             try:
                 row, alive = self.look(row)
-                if row[2] in RUNNING or row[2] == WAITING:
-                    self.ran[row[0]] = row[4]
-                record = record_for(row, now, self.ran.get(row[0]) == row[4], alive)
+                record = record_for(row, now, self.follow(row, now), alive)
                 item = from_dropin(record, now, self.config) if record else None
             except (ValueError, TypeError, OverflowError):
                 item = None

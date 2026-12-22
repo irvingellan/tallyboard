@@ -182,7 +182,7 @@ def permission(event, tool):
     """What the agent wants to do, in its own short description; never the command itself."""
     given = event.get('tool_input') if isinstance(event.get('tool_input'), dict) else {}
     said = ' '.join(str(given.get('description') or '').split())[:120] if tool == 'Bash' else ''
-    return '@permission_for:%s' % said if said else '@permission:%s' % tool if tool else '@permission'
+    return '@permission_for:%s' % said if said else '@permission:%s' % tool[:40] if tool else '@permission'
 
 
 def _working_alone(event):
@@ -215,12 +215,13 @@ def apply(event, record, now, answers=False):
     """Pure transition: (hook payload, previous record, now) -> record or None (= remove)."""
     name = event.get('hook_event_name')
     cwd = event.get('cwd') or os.getcwd()
-    tool = str(event.get('tool_name') or '')[:40]
+    tool = str(event.get('tool_name') or '')[:160]  # shortened where it is shown: a connector's name has to be whole to be read
     record = dict(record or {})
     if name == 'SessionEnd':
         return None
     record.update(agent='claude', session=str(event.get('session_id') or 'default')[:64], updated_at=now)
-    record.setdefault('project', project_of(cwd))
+    if not record.get('project'):  # asks git, so once per session
+        record['project'] = project_of(cwd)
     live = record.get('state') in ('running', 'blocked')
     if name == 'UserPromptSubmit':
         # Harness notices (task notifications, reminders, pasted blocks) also arrive as prompts;

@@ -79,3 +79,16 @@ test('build change triggers unattended reload; repeated success has bounded time
   b.advance(3000);b.requests[101].respond(view({build:'b'}));
   assert.equal(b.reloads,1);
 });
+
+test('before the first answer the page shows no time of its own', () => {
+  const b=browser(), text=id=>b.nodes.get(id).textContent;
+  assert.equal(text('idleClock'),'');  /* the markup's --:-- stays */
+  assert.equal(b.context.document.body.className,'m-idle boot');
+  b.advance(46000);
+  assert.match(b.context.document.body.className,/lost/);
+  assert.doesNotMatch(b.context.document.body.className,/night/);
+  assert.equal(text('idleClock')+text('idleDate')+text('topClock'),'');
+  b.requests.at(-1).respond(view({tz_offset_min:0}));
+  assert.match(text('topClock'),/^\d\d:\d\d$/);
+  assert.doesNotMatch(b.context.document.body.className,/boot|lost/);
+});

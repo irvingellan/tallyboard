@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 PLAYER = '/usr/bin/afplay'
+SLACK_S = 60  # an app may report the end of a turn a little late
 SOUNDS = {'turn': '/System/Library/Sounds/Glass.aiff', 'blocked': '/System/Library/Sounds/Funk.aiff'}
 
 
@@ -40,21 +41,26 @@ def is_quiet(hour, quiet):
 
 
 def needs(view):
-    """-> (ids blocked on the person, ids whose turn ended) for everything on screen."""
+    """-> (when, {id: blocked since}, {id: turn ended at}) for everything on screen."""
     items = [view.get('focus')] + list(view.get('queue') or []) + list(view.get('recent') or []) + list(view.get('awaiting') or [])
     items = [item for item in items if isinstance(item, dict) and item.get('id')]
-    return (set(i['id'] for i in items if i.get('state') == 'blocked'),
-            set(i['id'] for i in items if i.get('state') == 'done' and not i.get('quiet')))
+    return (view.get('now'), {i['id']: i.get('blocked_since') for i in items if i.get('state') == 'blocked'},
+            {i['id']: i.get('ended_at') for i in items if i.get('state') == 'done' and not i.get('quiet')})
 
 
 def cue(previous, current):
-    """The one sound a change deserves; blocked wins. None on the first snapshot."""
+    """The one sound a change deserves; blocked wins. None on the first snapshot.
+
+    Only the top of each list is on screen: when a row leaves, an old one moves up.
+    That one ended long before the last look, so it is not news."""
     if previous is None:
         return None
-    if current[0] - previous[0]:
+    looked, blocked, done = previous
+    if any(ident not in blocked or blocked[ident] != since for ident, since in current[1].items()):
         return 'blocked'
-    if current[1] - previous[1]:
-        return 'turn'
+    for ident, ended in current[2].items():
+        if (ident not in done or done[ident] != ended) and (not looked or not ended or ended >= looked - SLACK_S):
+            return 'turn'
     return None
 
 

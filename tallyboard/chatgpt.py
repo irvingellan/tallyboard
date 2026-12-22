@@ -20,6 +20,7 @@ import sqlite3
 import time
 from pathlib import Path
 
+from sources import read_index
 from state import from_dropin
 
 HOME = Path('~/.codex').expanduser()
@@ -96,26 +97,30 @@ class ChatGPTSource:
 
     # -- what is running -------------------------------------------------
     def note(self, thread, at, kind):
+        """One event moves one conversation: it starts or goes on, it ends, or nothing changes."""
         turn = self.turns.setdefault(thread, {'since': None, 'began': None, 'until': 0, 'last': 0, 'ended': None, 'work': False})
+        running = turn['since'] is not None
         if turn['work'] and kind not in ('work', 'worked') and not (kind == 'over' and at >= turn['since'] + 5):
             return  # an answer refreshed halfway is not the end of a Work turn; the app calling it idle is
-        if kind == 'answered' and turn['since'] is None:
-            if at > (turn['ended'] or 0) + STREAM_S:  # an answer nobody saw being written
+        if kind in ('over', 'worked', 'answered'):
+            if running:
+                self.finish(turn, at)
+            elif kind == 'answered' and at > (turn['ended'] or 0) + STREAM_S:  # an answer nobody saw being written
                 turn.update(began=None, last=at, ended=at)
             return
-        turn['work'] = kind == 'work'
-        if kind in ('over', 'worked', 'answered'):
-            if turn['since'] is not None:
-                turn.update(since=None, until=0, last=at, ended=at)
-            return
-        if turn['since'] is None or at > turn['until'] or kind == 'work':
+        if not running or at > turn['until'] or kind == 'work':
             turn.update(since=at, began=at, ended=None)
-        turn.update(last=max(turn['last'], at), until=max(turn['until'], at + {'stream': STREAM_S, 'work': WORK_HOLD_S}.get(kind, HOLD_S)))
+        hold = {'stream': STREAM_S, 'work': WORK_HOLD_S}.get(kind, HOLD_S)
+        turn.update(work=kind == 'work', last=max(turn['last'], at), until=max(turn['until'], at + hold))
+
+    @staticmethod
+    def finish(turn, at):
+        turn.update(since=None, until=0, last=at, ended=at, work=False)
 
     def expire(self, now):
         for thread, turn in list(self.turns.items()):
             if turn['since'] is not None and now > turn['until']:
-                turn.update(since=None, ended=turn['last'], work=False)
+                self.finish(turn, turn['last'])
             if turn['since'] is None and now - (turn['ended'] or 0) > RECENT_S:
                 del self.turns[thread]
 
@@ -153,6 +158,7 @@ class ChatGPTSource:
         waiting, self.unbound = self.unbound + sorted(events, key=lambda found: found[1]), []
         for thread, at, kind in waiting:
             if kind == 'restart':  # whatever the closed app was doing will never be reported as ended
+                self.unbound = []
                 for other, turn in self.turns.items():
                     if turn['work']:
                         self.note(other, turn['last'], 'worked')
@@ -171,11 +177,8 @@ class ChatGPTSource:
         if thread not in self.bound and not self.looked:
             self.looked = True  # at most one look per read
             try:
-                link = sqlite3.connect('file:%s?mode=ro' % (self.home / '.codex-global-state.sqlite'), uri=True, timeout=1)
-                try:
-                    row = link.execute('select value from settings where key = ?', (BINDINGS,)).fetchone()
-                finally:
-                    link.close()
+                row = read_index(self.home / '.codex-global-state.sqlite', lambda link: link.execute(
+                    'select value from settings where key = ?', (BINDINGS,)).fetchone())
                 table = json.loads(row[0]) if row else {}
                 self.bound = {key: value for key, value in table.items() if key.startswith('local-chatgpt:') and THREAD.match(str(value))}
             except (sqlite3.Error, ValueError, TypeError, AttributeError):
@@ -187,16 +190,12 @@ class ChatGPTSource:
         database = self.home / 'sqlite' / 'codex.db'
         if not database.exists():
             return [], {}
-        link = sqlite3.connect('file:%s?mode=ro' % database, uri=True, timeout=1)
-        try:
-            rows = link.execute(
+        return read_index(database, lambda link: (
+            link.execute(
                 "select thread_id, display_title, source_updated_at, chatgpt_async_status from local_thread_catalog "
                 "join local_thread_catalog_hosts using (host_id) where host_kind = 'chatgpt' and missing_candidate = 0 "
-                "and source_updated_at > ? order by source_updated_at desc limit 64", (now - 86400,)).fetchall()
-            active = dict(link.execute('select thread_id, observed_at_ms / 1000.0 from active_chat_turns').fetchall())
-        finally:
-            link.close()
-        return rows, active
+                "and source_updated_at > ? order by source_updated_at desc limit 64", (now - 86400,)).fetchall(),
+            dict(link.execute('select thread_id, observed_at_ms / 1000.0 from active_chat_turns').fetchall())))
 
     def record_for(self, row, now):
         thread, title, updated, status = row
@@ -231,16 +230,17 @@ class ChatGPTSource:
         self.expire(now)
         known = {row[0] for row in rows}  # a new conversation runs before the catalogue lists it
         rows = [(thread, None, now, None) for thread, turn in self.turns.items() if turn['since'] is not None and thread not in known] + rows
-        items, links = [], {}
+        found = []
         for row in rows:
             try:
                 record = self.record_for(row, now) if THREAD.match(str(row[0])) else None
                 item = from_dropin(record, now, self.config) if record else None
             except (ValueError, TypeError, OverflowError):
                 item = None
-            if item and len(items) < MAX_ROWS:
+            if item:
                 item['touch'] = True
-                links[item['id']] = ('-b', 'com.openai.codex', 'https://chatgpt.com/c/' + row[0])
-                items.append(item)
-        self.links = links
-        return items
+                found.append((item, ('-b', 'com.openai.codex', 'https://chatgpt.com/c/' + row[0])))
+        # What runs, then what was seen to end, comes before the merely recent when the list is cut.
+        found = sorted(found, key=lambda pair: (pair[0]['state'] != 'running', pair[0]['quiet']))[:MAX_ROWS]
+        self.links = {item['id']: link for item, link in found}
+        return [item for item, _ in found]

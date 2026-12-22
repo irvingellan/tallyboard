@@ -4,14 +4,46 @@ Every source returns agent-neutral work items (see state.py). Nothing here
 answers an agent, approves anything, or talks to anything off this computer.
 """
 import json
+import sqlite3
 import threading
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from state import app_session, from_dropin
 
 MAX_DROPIN_BYTES = 16 * 1024
 MAX_DROPIN_FILES = 32
+KEEP_S = 30  # a source that cannot be read keeps its last answer this long, then shows nothing
+
+
+def _ask(database, how, question):
+    link = sqlite3.connect('file:%s?%s' % (quote(str(database)), how), uri=True, timeout=1)
+    try:
+        return question(link)
+    finally:
+        link.close()
+
+
+def read_index(database, question):
+    """question(connection) -> its answer, from another app's SQLite index opened read-only.
+
+    Closed cleanly, a write-ahead index has no side files, and some SQLite builds
+    cannot open it read-only then. With no -wal file nothing is pending: read the
+    file as it is."""
+    try:
+        return _ask(database, 'mode=ro', question)
+    except sqlite3.OperationalError as error:
+        if 'unable to open' not in str(error) or not Path(database).exists() or Path(str(database) + '-wal').exists():
+            raise
+        return _ask(database, 'mode=ro&immutable=1', question)
+
+
+def _changed(path):
+    try:
+        return path.lstat().st_mtime
+    except OSError:
+        return 0
 
 
 class DropinSource:
@@ -30,7 +62,8 @@ class DropinSource:
         now = time.time() if now is None else now
         items, links = [], {}
         try:
-            paths = sorted(self.directory.glob('*.json'))[:MAX_DROPIN_FILES]
+            newest = sorted(self.directory.glob('*.json'), key=_changed, reverse=True)[:MAX_DROPIN_FILES]
+            paths = sorted(newest)  # in a steady order, whoever wrote last
         except OSError:
             return items
         for path in paths:
@@ -60,7 +93,7 @@ class Collector:
         self.dropin = dropin
         self.min_interval = min_interval
         self.extra = list(extra)  # further read-only sources, each with read() -> items
-        self._kept = {}           # source index -> its last good answer
+        self._kept = {}           # source index -> (its last good answer, when)
         self._lock = threading.Lock()
         self._at = None  # monotonic() may start near zero, so 0.0 is not "never"
         self._value = []
@@ -83,12 +116,14 @@ class Collector:
             items = self.dropin.read()
             for index, source in enumerate(self.extra):
                 try:
-                    self._kept[index] = source.read()
+                    self._kept[index] = (source.read(), time.monotonic())
                 except Exception:
                     # A busy index must not make its sessions blink out for one poll:
-                    # that would re-ring the chime and forget waved-off rows.
-                    pass
-                items = items + self._kept.get(index, [])
+                    # that would re-ring the chime and forget waved-off rows. One that stays
+                    # unreadable must not leave "running" on the screen for ever either.
+                    if index in self._kept and time.monotonic() - self._kept[index][1] > KEEP_S:
+                        del self._kept[index]
+                items = items + self._kept.get(index, ([], 0))[0]
             self._value = items
             self._at = time.monotonic()
         finally:

@@ -1,14 +1,18 @@
+import contextlib
 import importlib.util
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import threading
+import types
 import unittest
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 APP = HERE.parent / 'tallyboard'
@@ -16,6 +20,7 @@ sys.path.insert(0, str(APP))
 
 import demo  # noqa: E402
 import server  # noqa: E402
+import sources  # noqa: E402
 from sources import Collector, DropinSource  # noqa: E402
 from state import build_view, clean, error_summary, from_dropin, humanize_error, parse_time  # noqa: E402
 
@@ -182,7 +187,8 @@ class ServerTest(unittest.TestCase):
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=5) as response:
                 return response.status, response.headers, response.read()
         except urllib.error.HTTPError as error:
-            return error.code, error.headers, error.read()
+            with error:
+                return error.code, error.headers, error.read()
 
     def test_serves_the_console_and_its_assets(self):
         status, headers, body = self.get('/')
@@ -386,6 +392,10 @@ class HookTest(unittest.TestCase):
         self.assertEqual(doing('Read', file_path='/a/b.md'), '@reading:b.md')
         self.assertEqual(doing('mcp__Claude_Browser__navigate'), '@browser')
         self.assertEqual(doing('mcp__d06d04ad-389a-4dcd-b114-7100dcaf6f86__reply'), '@connector')
+        long_name = {'hook_event_name': 'PreToolUse', 'cwd': '/tmp', 'tool_name': 'mcp__a_connector_with_quite_a_long_server_name__do'}
+        with mock.patch.object(self.hook, 'project_of', side_effect=AssertionError('the project is known: do not run git again')):
+            after = self.hook.apply(long_name, {'state': 'running', 'project': 'shop'}, NOW)
+        self.assertEqual((after['project'], after['detail']), ('shop', '@using:a connector with quite a long server nam'))
         self.assertEqual(doing('SomethingNew'), '@thinking')
         asked = self.hook.apply(event('PermissionRequest', tool_name='Bash'), running, NOW + 2)
         self.assertEqual(self.hook.apply(event('PreToolUse', tool_name='Read', tool_input={}), asked, NOW + 3)['state'], 'running')
@@ -944,18 +954,11 @@ class AntigravityTest(unittest.TestCase):
             self.assertEqual(find()['state'], 'running')
 
             # Closed cleanly in write-ahead mode there are no side files, and mode=ro alone cannot open it.
-            real, tried = antigravity.AntigravitySource._query, []
-
-            def query(database, how):
-                tried.append(how)
-                if how == 'mode=ro':
-                    raise sqlite3.OperationalError('unable to open database file')
-                return real(database, how)
-            source._query = query
-            self.assertEqual((len(source.read(NOW)), tried), (3, ['mode=ro', 'immutable=1']))
-            (Path(folder) / 'conversation_summaries.db-wal').write_text('')
-            with self.assertRaises(sqlite3.OperationalError):
-                source.read(NOW)
+            with refuse_plain_reads() as tried:
+                self.assertEqual((len(source.read(NOW)), tried[:2]), (3, ['mode=ro', 'mode=ro&immutable=1']))
+                (Path(folder) / 'conversation_summaries.db-wal').write_text('')
+                with self.assertRaises(sqlite3.OperationalError):
+                    source.read(NOW)
 
             class Flaky:
                 calls = 0
@@ -970,6 +973,118 @@ class AntigravityTest(unittest.TestCase):
             self.assertEqual(antigravity.AntigravitySource(home=empty).read(NOW), [])
 
 
+@contextlib.contextmanager
+def refuse_plain_reads():
+    """What an older SQLite does with a write-ahead index that has no side files."""
+    real, tried = sources._ask, []
+
+    def ask(database, how, question):
+        tried.append(how)
+        if how == 'mode=ro':
+            raise sqlite3.OperationalError('unable to open database file')
+        return real(database, how, question)
+    with mock.patch.object(sources, '_ask', ask):
+        yield tried
+
+
+class SourceTroubleTest(unittest.TestCase):
+    """Other apps' files break, close and move: the board must neither freeze nor invent."""
+
+    def test_a_source_that_stays_broken_is_let_go(self):
+        clock, broken = [1000.0], []
+
+        class Index:
+            def read(self):
+                if broken:
+                    raise sqlite3.OperationalError('unable to open database file')
+                return [{'id': 'kept'}]
+        with mock.patch.object(sources, 'time', types.SimpleNamespace(monotonic=lambda: clock[0], time=lambda: NOW)):
+            collector = Collector(DropinSource('/nonexistent'), min_interval=0, extra=[Index()])
+            self.assertEqual(len(collector.snapshot()), 1)
+            broken.append(True)
+            clock[0] += 5
+            self.assertEqual(len(collector.snapshot()), 1)  # busy for a moment
+            clock[0] += sources.KEEP_S
+            self.assertEqual(collector.snapshot(), [])      # gone: do not show it as running for ever
+            broken.clear()
+            self.assertEqual(len(collector.snapshot()), 1)
+
+    def test_an_index_whose_app_closed_cleanly_is_still_read(self):
+        import chatgpt, codex
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            (home / 'sqlite').mkdir()
+            tables = {'state_5.sqlite': 'create table threads (id, rollout_path, updated_at, source, cwd, title, name, git_branch, archived, attached_thread_parent_id);',
+                      'sqlite/codex.db': 'create table local_thread_catalog (thread_id, display_title, source_updated_at, chatgpt_async_status, host_id, missing_candidate);'
+                                         'create table local_thread_catalog_hosts (host_id, host_kind); create table active_chat_turns (thread_id, observed_at_ms);'
+                                         'create table automations (target_thread_id);'}
+            for name, script in tables.items():
+                link = sqlite3.connect(str(home / name))
+                link.execute('pragma journal_mode = wal')
+                link.executescript(script)
+                link.execute('pragma wal_checkpoint(truncate)')
+                link.close()
+                for side in ('-wal', '-shm'):
+                    if (home / (name + side)).exists():
+                        (home / (name + side)).unlink()
+            both = codex.CodexSource(home=home), chatgpt.ChatGPTSource(home=home, logs=home / 'none')
+            for source in both:
+                with refuse_plain_reads() as tried:
+                    self.assertEqual(source.read(NOW), [])
+                self.assertIn('mode=ro&immutable=1', tried)
+            for source in both:  # and with whatever this Python really does
+                self.assertEqual(source.read(NOW), [])
+            with self.assertRaises(sqlite3.OperationalError):
+                sources.read_index(home / 'missing.db', lambda link: None)
+            self.assertFalse((home / 'missing.db').exists())    # looking never creates another app's file
+
+    def test_only_the_newest_status_files_are_read(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for number in range(40):
+                path = Path(folder) / ('claude--%02d.json' % number)
+                path.write_text(json.dumps({'agent': 'claude', 'session': '%02d' % number, 'state': 'running', 'updated_at': NOW}))
+                os.utime(str(path), (NOW + number, NOW + number))
+            shown = [item['id'][-2:] for item in DropinSource(folder).read(NOW)]
+            self.assertEqual(shown, ['%02d' % number for number in range(8, 40)])
+
+    def test_reopening_a_gemini_conversation_adds_no_hours_and_no_news(self):
+        import antigravity
+        import time as clock
+        stamp = lambda offset: clock.strftime('%Y-%m-%d %H:%M:%S', clock.gmtime(NOW + offset)) + '.5+00:00'
+        source = antigravity.AntigravitySource(home='/nonexistent')
+
+        def read(status, modified, at):
+            source.rows = lambda: [('a', 'Title', 'CASCADE_RUN_STATUS_' + status, stamp(modified), stamp(0), '[]', '')]
+            return source.read(NOW + at)[0]
+        read('RUNNING', 10, 11)
+        first = read('IDLE', 120, 121)
+        self.assertEqual((first['duration_s'], first['ended_at']), (120, NOW + 120))
+        again = read('IDLE', 14000, 14001)  # opened hours later, nothing asked
+        self.assertEqual((again['duration_s'], again['ended_at'], again['quiet']), (120, NOW + 120, False))
+        self.assertEqual(read('RUNNING', 15000, 15001)['started_at'], NOW + 15001)  # it went on by itself: a new stretch
+        self.assertEqual(read('IDLE', 15061, 15062)['duration_s'], 60)
+
+    def test_a_running_chat_is_never_the_one_cut_from_the_list(self):
+        import chatgpt
+        ident = lambda number: '%08x-0000-0000-0000-000000000000' % number
+        source = chatgpt.ChatGPTSource(home='/nonexistent', logs='/nonexistent')
+        source.rows = lambda now: ([(ident(n), 'Chat %d' % n, NOW - 400 - n, None) for n in range(20)], {})
+        source.note(ident(15), NOW - 20, 'busy')
+        items = source.read(NOW)
+        self.assertEqual(len(items), chatgpt.MAX_ROWS)
+        self.assertEqual([i['session_title'] for i in items if i['state'] == 'running'], ['Chat 15'])
+
+    def test_a_restart_also_forgets_work_that_had_no_name_yet(self):
+        import chatgpt
+        real, local = '00000001-0000-0000-0000-000000000000', 'local-chatgpt:00000001-0000-0000-0000-000000000000'
+        source = chatgpt.ChatGPTSource(home='/nonexistent', logs='/nonexistent')
+        source.rows = lambda now: ([], {})
+        source.unbound = [(local, NOW - 60, 'work'), ('', NOW - 30, 'restart')]
+        source.read(NOW)
+        source.bound = {local: real}
+        self.assertEqual(source.read(NOW + 5), [])
+
+
 class SoundTest(unittest.TestCase):
     def make(self, views, config=None):
         import sound
@@ -982,6 +1097,19 @@ class SoundTest(unittest.TestCase):
 
     def item(self, ident, state):
         return {'id': ident, 'state': state}
+
+    def test_an_old_row_moving_up_is_no_news_and_a_second_question_is(self):
+        import sound
+        done = lambda ident, ended: {'id': ident, 'state': 'done', 'ended_at': ended}
+        asks = lambda since: {'id': 'z', 'state': 'blocked', 'blocked_since': since}
+        view = lambda now, *items: sound.needs({'now': now, 'awaiting': list(items)})
+        before = view(NOW, done('a', NOW - 3600), done('b', NOW - 3700))
+        self.assertIsNone(sound.cue(before, view(NOW + 3, done('b', NOW - 3700), done('c', NOW - 7200))))
+        self.assertEqual(sound.cue(before, view(NOW + 3, done('d', NOW + 1), done('a', NOW - 3600))), 'turn')
+        self.assertEqual(sound.cue(before, view(NOW + 3, done('a', NOW + 1), done('b', NOW - 3700))), 'turn')  # same session, next turn
+        self.assertEqual(sound.cue(view(NOW, done('a', 1)), view(NOW + 600, done('a', 1), done('e', NOW + 200))), 'turn')  # ended while out of reach
+        self.assertEqual(sound.cue(view(NOW, asks(NOW - 9)), view(NOW + 3, asks(NOW + 1))), 'blocked')
+        self.assertIsNone(sound.cue(view(NOW, asks(NOW - 9)), view(NOW + 3, asks(NOW - 9))))
 
     def test_first_snapshot_is_silent_then_new_needs_ring_once(self):
         done = {'focus': self.item('a', 'done')}

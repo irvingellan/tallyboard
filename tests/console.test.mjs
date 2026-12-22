@@ -120,3 +120,23 @@ test('the page draws one lane per agent and says who still has room', () => {
   assert.match(row, /Roteiro<\/span><div class="rd">ChatGPT<\/div>/);
   assert.equal(Object.keys(fc.needs({ focus: null, queue: [], recent: [], awaiting: [{ id: 'a', state: 'done', quiet: true }] }).done).length, 0);
 });
+
+test('an old row moving up makes no sound; a new end or a second question does', () => {
+  const at = 1791230000, seen = (now, ...awaiting) => fc.needs({ now, focus: null, queue: [], recent: [], awaiting });
+  const done = (id, ended_at) => ({ id, state: 'done', ended_at }), asks = blocked_since => ({ id: 'z', state: 'blocked', blocked_since });
+  const before = seen(at, done('a', at - 3600), done('b', at - 3700));
+  assert.equal(fc.cue(before, seen(at + 3, done('b', at - 3700), done('c', at - 7200))), null);
+  assert.equal(fc.cue(before, seen(at + 3, done('d', at + 1), done('a', at - 3600))), 'turn');
+  assert.equal(fc.cue(before, seen(at + 3, done('a', at + 1), done('b', at - 3700))), 'turn');
+  assert.equal(fc.cue(before, seen(at + 600, done('a', at - 3600), done('e', at + 200))), 'turn');
+  assert.equal(fc.cue(seen(at, asks(at - 9)), seen(at + 3, asks(at + 1))), 'blocked');
+  assert.equal(fc.cue(seen(at, asks(at - 9)), seen(at + 3, asks(at - 9))), null);
+});
+
+test('a row does not say the same thing twice', () => {
+  const row = extra => fc.rowsHtml([{ id: 'a', agent: 'claude', agent_label: 'Claude', state: 'running', title: 'Fix the header', started_at: 1, ...extra }], true);
+  assert.equal(row({}).match(/Fix the header/g).length, 1);
+  assert.equal(row({ agent: 'codex', agent_label: 'Codex' }).match(/Fix the header/g).length, 1);
+  assert.match(row({ agent: 'codex', agent_label: 'Codex' }), /class="rd">Codex</);
+  assert.match(row({ project: 'shop' }), /class="rd">Fix the header</);
+});

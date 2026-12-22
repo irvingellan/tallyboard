@@ -16,6 +16,7 @@ import sqlite3
 import time
 from pathlib import Path
 
+from sources import read_index
 from state import closing, from_dropin
 
 HOME = Path('~/.codex').expanduser()
@@ -108,14 +109,10 @@ class CodexSource:
         database = self.home / 'state_5.sqlite'
         if not database.exists():
             return []
-        link = sqlite3.connect('file:%s?mode=ro' % database, uri=True, timeout=1)
-        try:
-            return link.execute(
-                'select id, rollout_path, updated_at, source, cwd, title, name, git_branch from threads '
-                'where archived = 0 and attached_thread_parent_id is null and updated_at > ? '
-                'order by updated_at desc limit ?', (int(now - RECENT_S), MAX_THREADS)).fetchall()
-        finally:
-            link.close()
+        return read_index(database, lambda link: link.execute(
+            'select id, rollout_path, updated_at, source, cwd, title, name, git_branch from threads '
+            'where archived = 0 and attached_thread_parent_id is null and updated_at > ? '
+            'order by updated_at desc limit ?', (int(now - RECENT_S), MAX_THREADS)).fetchall())
 
     def scheduled(self):
         """Threads an automation writes to on a timer: their results are nobody's turn."""
@@ -123,11 +120,8 @@ class CodexSource:
         if not database.exists():
             return set()
         try:
-            link = sqlite3.connect('file:%s?mode=ro' % database, uri=True, timeout=1)
-            try:
-                return {row[0] for row in link.execute('select target_thread_id from automations where target_thread_id is not null')}
-            finally:
-                link.close()
+            return {row[0] for row in read_index(database, lambda link: link.execute(
+                'select target_thread_id from automations where target_thread_id is not null').fetchall())}
         except sqlite3.Error:  # an older app without automations
             return set()
 
