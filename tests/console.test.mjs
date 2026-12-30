@@ -164,6 +164,27 @@ test('the whole list is two piles, newest first: what needs an answer, what only
   for (const bad of [{}, [{ state: 'odd' }], Array(61).fill(done('a', 1))]) assert.equal(fc.validView({ ...view, awaiting_more: bad }), false);
 });
 
+test('a question older than a day is its own pile, makes no sound and is bounded', () => {
+  const asks = (id, ended_at) => ({ id, state: 'done', awaiting: true, ended_at, ask: 'Ok?' });
+  const base = { v: 1, now: 1000, rev: '1', build: 'b', mode: 'idle', focus: null, counts: { active: 0, waiting: 0, done: 0, projects: 0 }, agents: [], queue: [], recent: [], awaiting: [asks('new', 900)] };
+  const view = { ...base, overdue: [asks('old', 5), asks('older', 3)] };
+  const got = fc.piles(view);
+  assert.deepEqual([got.needs, got.late, got.done].map(pile => Array.from(pile, i => i.id)), [['new'], ['old', 'older'], []]);
+  assert.equal(fc.piles(base).late.length, 0);
+  assert.equal(fc.cue(fc.needs(base), fc.needs({ ...view, overdue: [asks('back', 999)] })), null);
+  assert.equal(fc.validView(view), true);
+  for (const bad of [{}, [{ state: 'odd' }], Array(61).fill(asks('a', 1))]) assert.equal(fc.validView({ ...view, overdue: bad }), false);
+});
+
+test('without the agent\'s words a row still says that it waits', () => {
+  const row = ask => fc.rowsHtml([{ id: 'a', state: 'done', awaiting: true, agent: 'claude', agent_label: 'Claude', session_title: 'Chat', ended_at: 1, ask }], false);
+  fc.setLang('en');
+  assert.match(row('@waiting'), /class="rd">Waiting for you</);
+  assert.match(row('@maria said yes, go?'), /class="rd">@maria said yes, go\?</);
+  fc.setLang('pt-BR');
+  assert.match(row('@waiting'), /class="rd">Aguardando você</);
+});
+
 test('a session that finishes behind five questions still rings', () => {
   const q = n => ({ id: 'q' + n, state: 'done', ended_at: 100 + n, ask: 'Ok?' });
   const base = { now: 1000, queue: [], recent: [], awaiting: [1, 2, 3, 4, 5].map(q) };

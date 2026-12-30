@@ -24,7 +24,7 @@
       lost: 'no connection to the computer · reconnecting', connecting: 'connecting', online: 'online',
       s_active: 'active', s_agents: 'Agents', s_queue: 'Also in progress', s_recent: 'Recent', s_turn: 'Your turn',
       see_all: 'see all {n}', needs: 'Need an answer', only_done: 'Only finished', no_needs: 'Nothing to answer', no_done: 'Nothing here',
-      clear: 'Clear {n}', clear_sure: 'Tap again to clear {n}', close: 'Close', all_hint: 'Tap to open on the computer, hold to take off the list',
+      late: 'Still waiting for you', clear: 'Clear {n}', clear_sure: 'Tap again to clear {n}', close: 'Close', all_hint: 'Tap to open on the computer, hold to take off the list',
       thinking: 'Thinking', command: 'Running a command', editing: 'Editing {a}', editing_files: 'Editing files', reading: 'Reading {a}', reading_files: 'Reading files',
       searching: 'Searching', web: 'Searching the web', subagent: 'Handing off to a sub-agent', connector: 'Using a connector', using: 'Using {a}',
       browser: 'Using the browser', chrome: 'Using Chrome', computer: 'Using the computer',
@@ -54,7 +54,7 @@
       lost: 'sem conexão com o computador · reconectando', connecting: 'conectando', online: 'online',
       s_active: 'ativos', s_agents: 'Agentes', s_queue: 'Também em andamento', s_recent: 'Recentes', s_turn: 'Sua vez',
       see_all: 'ver as {n}', needs: 'Precisam de resposta', only_done: 'Só terminaram', no_needs: 'Nada para responder', no_done: 'Nada aqui',
-      clear: 'Limpar {n}', clear_sure: 'Toque de novo para limpar {n}', close: 'Fechar', all_hint: 'Toque para abrir no computador, segure para tirar da lista',
+      late: 'Ainda esperam você', clear: 'Limpar {n}', clear_sure: 'Toque de novo para limpar {n}', close: 'Fechar', all_hint: 'Toque para abrir no computador, segure para tirar da lista',
       thinking: 'Pensando', command: 'Rodando um comando', editing: 'Editando {a}', editing_files: 'Editando arquivos', reading: 'Lendo {a}', reading_files: 'Lendo arquivos',
       searching: 'Procurando', web: 'Pesquisando na web', subagent: 'Delegando a um subagente', connector: 'Usando um conector', using: 'Usando {a}',
       browser: 'Usando o navegador', chrome: 'Usando o Chrome', computer: 'Usando o computador',
@@ -213,6 +213,9 @@
 
   function dotted(lead, rest) { return lead + (rest ? ' · ' + rest : ''); }
 
+  /* What it asks. "@waiting" is all the server says when the agent's words must stay on the computer. */
+  function asked(it) { return it.ask === '@waiting' ? L.waiting : it.ask; }
+
   /* Its second line: what is going on there, without repeating the first. */
   function rowSub(it, name) {
     var step = it.state === 'running' ? stepNow(it.plan) : null, sub = it.title === name ? '' : it.title;
@@ -221,15 +224,15 @@
     else if (it.state === 'failed') sub = dotted(L.failed, it.reason ? say(it.reason) : sub);
     else if (it.state === 'interrupted') sub = dotted(L.interrupted, sub);
     if (step) sub = dotted(fill(L.step, { a: step.n, b: step.of }), step.t);
-    else if (it.ask || it.said) sub = it.ask || it.said;
+    else if (it.ask || it.said) sub = asked(it) || it.said;
     else if (it.session_title && projectName(it)) sub = dotted(projectName(it), sub);
     if (it.agent !== 'claude' && it.agent_label && it.agent_label !== name && (it.session_title || !projectName(it))) sub = dotted(it.agent_label, sub);
     return sub;
   }
 
-  /* Everything that waits for you, in two piles: what needs an answer, what only finished. */
+  /* Everything that waits for you: what needs an answer, what only finished, and the questions older than a day. */
   function piles(v) {
-    var all = (v.awaiting || []).concat(v.awaiting_more || []), live = [v.focus].concat(v.queue || []), out = { needs: [], done: [] }, i;
+    var all = (v.awaiting || []).concat(v.awaiting_more || []), live = [v.focus].concat(v.queue || []), out = { needs: [], done: [], late: v.overdue || [] }, i;
     function since(item) { return (item.state === 'blocked' ? item.blocked_since : item.ended_at) || 0; }
     for (i = 0; i < live.length; i++) if (live[i] && (live[i].awaiting || live[i].state === 'blocked')) all.push(live[i]);
     all.sort(function (a, b) { return since(b) - since(a); });
@@ -401,6 +404,7 @@
     if (next.mode !== 'idle' && !itemOk(next.focus)) return false;
     if (next.awaiting != null) { if (!Array.isArray(next.awaiting) || next.awaiting.length > 5) return false; lists.push(next.awaiting); }
     if (next.awaiting_more != null) { if (!Array.isArray(next.awaiting_more) || next.awaiting_more.length > 60) return false; lists.push(next.awaiting_more); }
+    if (next.overdue != null) { if (!Array.isArray(next.overdue) || next.overdue.length > 60) return false; lists.push(next.overdue); }
     if (next.agents.length > 32 || next.queue.length > 5 || next.recent.length > 4) return false;
     for (i = 0; i < next.agents.length; i++) if (!next.agents[i] || typeof next.agents[i].state !== 'string') return false;
     for (i = 0; i < lists.length; i++) for (j = 0; j < lists[i].length; j++) if (!itemOk(lists[i][j])) return false;
@@ -421,11 +425,11 @@
   var el = {}, ids = ['idleClock', 'idleDate', 'idleLinkText', 'drift', 'topClock', 'demoTag', 'fTagText', 'fDetail', 'usage', 'idleAgenda',
     'fHead', 'fWho', 'fTitle', 'fAsk', 'fPlan', 'nextUp', 'dayLine', 'dayText', 'dayBar', 'fReason', 'fRaw', 'fTime', 'fTimeLabel', 'fMeta', 'cActive', 'cWaiting', 'cWaitingCell', 'cDay',
     'agents', 'queue', 'queueHead', 'recent', 'recentHead', 'expireBar', 'rail', 'brand', 'awaiting', 'awaitHead',
-    'idleAwaiting', 'focus', 'idle', 'idleMore', 'awaitMore', 'allHint', 'needsHead', 'allNeeds', 'doneHead', 'allDone', 'allClear'];
+    'idleAwaiting', 'idleLate', 'lateCount', 'late', 'lateHead', 'lateMore', 'focus', 'idle', 'idleMore', 'awaitMore', 'allHint', 'needsHead', 'allNeeds', 'doneHead', 'allDone', 'allClear'];
   var opened = false, openTimer = null, armed = null;  /* the whole list; what a second tap would clear */
   var view = null, rev = null, build = null, offsetMs = 0, tzMs = 0, lastOk = 0, failures = 0, lost = false;
   function localTime() { return root.performance && typeof root.performance.now === 'function' ? root.performance.now() : Date.now(); }
-  var loadedAt = localTime(), driftMinute = -1, lastBrightness = null, bodyClass = '', xhr = null;
+  var loadedAt = localTime(), driftMinute = -1, lateMinute = -1, lastBrightness = null, bodyClass = '', xhr = null;
   var demo = (/[?&]demo=([a-z]+)/.exec(location.search) || [])[1] || '';
 
   function text(node, value) {
@@ -448,6 +452,7 @@
     var mode = lost || !view ? 'idle' : view.mode;
     var cls = opened && view && !lost ? 'm-all' : 'm-' + (mode === 'blocked' && view.alert === 'ambient' ? 'wait' : mode) + (lost ? ' lost' : !view ? ' boot' : '') +
       (view && view.demo ? ' demo' : '') + (view && isNight(nowMs() + tzMs) ? ' night' : '') + (view && !lost && view.awaiting && view.awaiting.length ? ' has-wait' : '') +
+      (view && !lost && view.overdue && view.overdue.length ? ' has-late' : '') +
       (mode === 'blocked' && view.focus && view.focus.reason_kind === 'input' ? ' k-input' : '') +
       (mode === 'done' && view.focus && view.focus.ask ? ' k-ask' : '') + (mode === 'running' && view.focus && view.focus.plan ? ' k-plan' : '');
     if (cls !== bodyClass) { bodyClass = cls; document.body.className = cls; }
@@ -473,7 +478,9 @@
     html(el.agents, agentsHtml(view.agents));
     el.queue.innerHTML = rowsHtml(view.queue, true);
     el.recent.innerHTML = rowsHtml(view.recent, false);
-    el.awaiting.innerHTML = el.idleAwaiting.innerHTML = rowsHtml(view.awaiting || [], false);
+    el.awaiting.innerHTML = rowsHtml(view.awaiting || [], false);
+    el.idleAwaiting.innerHTML = rowsHtml(idleNew(), false);
+    el.late.innerHTML = paintLate();
     if (f && f.touch && view.touch) el.focus.setAttribute('data-id', f.id); else el.focus.removeAttribute('data-id');
     if (!f) return;
     text(el.fTagText, mode === 'done' && f.ask ? fill(L.asks, { a: f.agent_label }) : f.state === 'blocked' ? (f.reason_kind === 'input' ? L.tag_question : f.reason_kind === 'approval' ? L.tag_permission : L.tag_blocked) : L['tag_' + f.state] || L['tag_' + mode]);
@@ -481,7 +488,7 @@
     text(el.fHead, headline(f));
     text(el.fWho, who(f));
     text(el.fTitle, headline(f) === f.title ? '' : f.title || f.summary || '');
-    text(el.fAsk, mode === 'done' ? f.ask || f.said || '' : '');
+    text(el.fAsk, mode === 'done' ? asked(f) || f.said || '' : '');
     html(el.fPlan, mode === 'running' ? planHtml(f.plan) : '');
     text(el.fReason, say(f.reason));
     text(el.fRaw, mode === 'failed' ? f.reason_raw : '');
@@ -491,11 +498,24 @@
     html(el.fMeta, meta);
   }
 
+  /* The idle screen has room for five new rows, or for three and an old question. */
+  function idleNew() { return (view.awaiting || []).slice(0, view.overdue && view.overdue.length ? 3 : 5); }
+
+  /* A question nobody answered in a day comes back alone, and the next one a minute later:
+     one can be read in passing, a list of ten is furniture. */
+  function paintLate() {
+    var late = view.overdue || [], i = late.length ? Math.floor((nowMs() + tzMs) / 60000) % late.length : 0, row = rowsHtml(late.slice(i, i + 1), false);
+    html(el.idleLate, row);
+    text(el.lateCount, late.length > 1 ? fill(L.step, { a: i + 1, b: late.length }) : '');
+    text(el.lateMore, el.lateCount.textContent);
+    return row;
+  }
+
   /* The rail never scrolls: when the overview is taller than the screen, drop
      old results first, then waiting sessions, then live work, but keep one of
      each for as long as possible. An emptied list gives back its heading too. */
   function fitRail() {
-    var lists = [[el.recent, el.recentHead, 0], [el.awaiting, el.awaitHead, 1], [el.queue, el.queueHead, 1], [el.awaiting, el.awaitHead, 0], [el.queue, el.queueHead, 0]], i, guard = 16;
+    var lists = [[el.recent, el.recentHead, 0], [el.late, el.lateHead, 0], [el.awaiting, el.awaitHead, 1], [el.queue, el.queueHead, 1], [el.awaiting, el.awaitHead, 0], [el.queue, el.queueHead, 0]], i, guard = 24;
     for (i = 0; i < lists.length; i++) show(lists[i][1], lists[i][0].firstChild);
     for (i = 0; i < lists.length; i++) {
       while (guard-- > 0 && lists[i][0].childNodes && lists[i][0].childNodes.length > lists[i][2] && el.rail.scrollHeight > el.rail.clientHeight + 1) {
@@ -507,17 +527,18 @@
 
   /* The rail has room for a few: say how many there are when some do not fit. */
   function countMore() {
-    var all = piles(view), n = all.needs.length + all.done.length, hint = fill(L.see_all, { n: n });
-    text(el.awaitMore, el.awaiting.childNodes && el.awaiting.childNodes.length < n ? hint : '');
-    text(el.idleMore, (view.awaiting || []).length < n ? hint : '');
+    var all = piles(view), n = all.needs.length + all.done.length + all.late.length, hint = fill(L.see_all, { n: n });
+    text(el.awaitMore, el.awaiting.childNodes && el.awaiting.childNodes.length + el.late.childNodes.length < n ? hint : '');
+    text(el.idleMore, idleNew().length + Math.min(1, all.late.length) < n ? hint : '');
   }
 
   function paintList() {
-    var all = piles(view), n = armed ? armed.ids.length : all.done.length;
+    var all = piles(view), n = armed ? armed.ids.length : all.done.length, late = all.late.length;
     text(el.allHint, view.touch ? L.all_hint : '');
-    text(el.needsHead, L.needs + ' · ' + all.needs.length);
+    text(el.needsHead, L.needs + ' · ' + (all.needs.length + late));
     text(el.doneHead, L.only_done + ' · ' + all.done.length);
-    html(el.allNeeds, rowsHtml(all.needs, false) || '<div class="none">' + esc(L.no_needs) + '</div>');
+    html(el.allNeeds, (rowsHtml(all.needs, false) || (late ? '' : '<div class="none">' + esc(L.no_needs) + '</div>')) +
+      (late ? '<div class="rh">' + esc(L.late + ' · ' + late) + '</div>' + rowsHtml(all.late, false) : ''));
     html(el.allDone, rowsHtml(all.done, false) || '<div class="none">' + esc(L.no_done) + '</div>');
     text(el.allClear, fill(armed ? L.clear_sure : L.clear, { n: n }));
     el.allClear.className = armed ? 'sure' : '';
@@ -575,6 +596,7 @@
       el.drift.style.webkitTransform = el.drift.style.transform =
         'translate(' + Math.round((minute * 7 % 9 - 4) * root.innerWidth / 200) + 'px,' + Math.round((minute * 5 % 7 - 3) * root.innerHeight / 200) + 'px)';
     }
+    if (view && !holdTimer && minute !== lateMinute) { lateMinute = minute; paintLate(); }  /* never under a finger */
     nodes = document.getElementsByClassName('rt');
     for (i = 0; i < nodes.length; i++) {
       at = parseFloat(nodes[i].getAttribute('data-at'));

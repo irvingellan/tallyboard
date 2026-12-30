@@ -22,6 +22,8 @@ DEFAULTS = {
     'dropin_running_stale': 2700,
     'dropin_blocked_stale': 86400,
     'awaiting_ttl': 21600,    # a finished session stays listed as "your turn" this long
+    'ask_fresh': 86400,       # one with a question, this long; then it moves to "still waiting"
+    'ask_ttl': 604800,        # and there it stays until answered, waved off, or this old
     'roster': ['claude'],
     'available_agents': ['claude'],  # agents with a wired source even while they have no work
 }
@@ -320,7 +322,9 @@ def build_view(items, now, config=None, demo=None, memory=None):
     recent = [i for i in terminal if age(i) < cfg['recent_window']]
     live = blocked + running
     # A session whose turn ended is not "finished": it is waiting for the person's next message.
-    awaiting = [i for i in terminal if i.get('awaiting') and age(i) < cfg['awaiting_ttl'] and i is not focus]
+    waits = [i for i in terminal if i.get('awaiting') and age(i) < cfg['ask_ttl' if i.get('ask') else 'awaiting_ttl'] and i is not focus]
+    awaiting = [i for i in waits if not i.get('ask') or age(i) < cfg['ask_fresh']]
+    overdue = [i for i in waits if i.get('ask') and age(i) >= cfg['ask_fresh']]
     awaiting.sort(key=lambda i: not i.get('ask'))  # a direct question first; newest first within each group
     lead = {i['agent']: i for i in reversed(awaiting)}  # few rows fit: no agent may push another off the screen
     awaiting.sort(key=lambda i: lead[i['agent']] is not i)
@@ -340,6 +344,7 @@ def build_view(items, now, config=None, demo=None, memory=None):
         alert = 'strong' if now - since < cfg['alert_strong_s'] else 'ambient'
     elif memory is not None:
         memory.clear()
+    filled = lambda rows: [{k: v for k, v in i.items() if v is not None} for i in rows]  # sent every few seconds
     view = {
         'v': VIEW_VERSION,
         'mode': mode,
@@ -354,12 +359,14 @@ def build_view(items, now, config=None, demo=None, memory=None):
             'done': sum(1 for i in recent if i['state'] == 'done'),
             'failed': sum(1 for i in recent if i['state'] == 'failed'),
             'awaiting': len(awaiting),
+            'overdue': len(overdue),
             'projects': len({i['project'] for i in live if i['project']}),
         },
         'queue': [i for i in live if i is not focus][:5],
         'awaiting': awaiting[:5],  # a page loaded before an update refuses more, and would never reload
-        'awaiting_more': [{k: v for k, v in i.items() if v is not None} for i in awaiting[5:5 + MAX_MORE]],
-        'recent': [i for i in recent if i is not focus and not any(i is a for a in awaiting)][:4],
+        'awaiting_more': filled(awaiting[5:5 + MAX_MORE]),
+        'overdue': filled(overdue[:MAX_MORE]),
+        'recent': [i for i in recent if i is not focus and not any(i is a for a in waits)][:4],
         'demo': demo,
     }
     view['rev'] = hashlib.sha1(json.dumps(view, sort_keys=True).encode()).hexdigest()[:12]

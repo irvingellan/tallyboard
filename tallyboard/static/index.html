@@ -19,7 +19,10 @@
     <div id="idleLink"><i class="dot"></i><span id="idleLinkText">connecting</span></div>
   </div>
   <div id="dayLine"><div id="dayText"></div><div id="dayBar"></div></div>
-  <div id="idleWait"><div class="rh" data-do="open"><span data-t="s_turn">Your turn</span><span class="more" id="idleMore"></span></div><div id="idleAwaiting"></div></div>
+  <div id="idleWait">
+    <div id="idleNew"><div class="rh" data-do="open"><span data-t="s_turn">Your turn</span><span class="more" id="idleMore"></span></div><div id="idleAwaiting"></div></div>
+    <div id="idleOld"><div class="rh" data-do="open"><span data-t="late">Still waiting for you</span><span class="more" id="lateCount"></span></div><div id="idleLate"></div></div>
+  </div>
 </div>
 
 <div id="top">
@@ -57,6 +60,8 @@
   <div id="queue"></div>
   <div class="rh" id="awaitHead" data-do="open"><span data-t="s_turn">Your turn</span><span class="more" id="awaitMore"></span></div>
   <div id="awaiting"></div>
+  <div class="rh" id="lateHead" data-do="open"><span data-t="late">Still waiting for you</span><span class="more" id="lateMore"></span></div>
+  <div id="late"></div>
   <div class="rh" id="recentHead" data-t="s_recent">Recent</div>
   <div id="recent"></div>
 </div>

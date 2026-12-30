@@ -25,6 +25,7 @@ The agents' own words on them (“Should the button say…”) appear only with 
 - **Running**: which agent, which session, what it is doing right now ("Editing theme.css"), and the steps of its own checklist with the current one lit.
 - **Needs you**: the whole screen turns amber for a permission request and violet for a question, with a short sound from the tablet.
 - **Your turn**: a list of sessions that finished and are waiting for your reply. Tap one to open it on the computer; hold one to wave it off the list. Tap the number to see all of them, split into those that need an answer and those that only finished; one button clears the second pile.
+- **Still waiting for you**: a question nobody answered in a day comes back on the idle screen, one at a time and a different one each minute, until you answer it, wave it off or a week has passed. It never makes a sound.
 - **Idle**: a large clock, the date, your next appointments and how much of your plan you have used.
 - **The day so far**: one line per agent showing when Claude, ChatGPT and Gemini were working, with your appointments marked on it. Time spent waiting for you is not counted.
 - **Who still has room**: when Claude is close to its limit and another plan is not, that one turns green.
@@ -74,10 +75,11 @@ on the sound and nothing else; every other option is off until you add it. Resta
 |---|---|
 | `"lang": "pt-BR"` | Words on screen. `en` (default) or `pt-BR`. |
 | `"sound": true` | The tablet plays two rising notes when a session finishes its turn, four alternating notes when one needs you. Silent 23:00 to 07:00. Kiosk browsers play it unprompted; an ordinary browser stays silent until you tap the page once. Set to `false` to mute. |
+| `"claude_app": true` | Also reads what the Claude desktop app keeps about each conversation. A question then stays on the board when the app restarts, what the agent needs from you shows even when its last line was not a question, and a scheduled task that only finished stays off your list. Recommended if you use Claude Code in the desktop app; without it, a question leaves the board as soon as its session closes. |
 | `"codex": true` | Also lists Codex threads, read from Codex's own index on this computer. Shows each thread's name and title (the first line of your first message), when Codex has a question open for you, and when a turn broke off and why. |
 | `"chatgpt": true` | Also lists ChatGPT conversations, read from the ChatGPT desktop app's own sidebar catalogue, log and id table on this computer. Title and state only. |
 | `"antigravity": true` | Also lists Antigravity (Gemini) conversations, read from the app's own index. |
-| `"answers": true` | Shows one line of the agent's own words: the question a finished Claude or Codex turn ended with (or its first line), and the text of a question Claude or Codex is asking. Off by default because anyone on your Wi-Fi can read the board. |
+| `"answers": true` | Shows one line of the agent's own words: the question a finished Claude or Codex turn ended with (or its first line), the text of a question Claude or Codex is asking and, with `claude_app`, what a finished turn needs from you. Off by default because anyone on your Wi-Fi can read the board. |
 | `"usage": true` | Shows your Claude plan usage, plus one number each for ChatGPT and Gemini when those are turned on. Needs the CodexBar app's command-line tool. |
 | `"roster": ["claude", "chatgpt", "codex", "gemini"]` | Which agents are always listed, in order. Set `available_agents` to the same list. |
 | `"tablet": {"serial": "..."}` | For an Android tablet reachable over ADB: sets the backlight to match the screen and reloads the page if it goes silent. |
@@ -85,7 +87,8 @@ on the sound and nothing else; every other option is off until you add it. Resta
 Appointments come from a small file, `agenda.json`, in the same folder; the
 shape is documented at the top of `tallyboard/agenda.py`. Anything that can
 write that file can feed it. The author refreshes it from Google Calendar with
-a scheduled Claude task three times a day.
+a scheduled Claude task three times a day. Something that repeats, like a daily
+reminder, takes one row: its next time.
 
 ChatGPT has no hook, so the board can only repeat what its desktop app logs.
 Turns in Work mode started on this computer show as running and then finished.
@@ -98,10 +101,11 @@ one is open.
 Tapping a ChatGPT, Codex or
 Antigravity row is new and has had little testing.
 
-ChatGPT, Codex, Antigravity, plan usage and tap-to-open read files and formats that
-belong to other apps and can change without notice. They were working with
-Antigravity 2.35 and the Claude desktop app as of November 2026, and with
-Codex CLI 0.179 and the ChatGPT desktop app as of December 2026. When one of them stops matching, that part shows nothing; the rest keeps
+The Claude app's records, ChatGPT, Codex, Antigravity, plan usage and tap-to-open
+read files and formats that belong to other apps and can change without notice.
+They were working with Antigravity 2.35 as of November 2026, and with the Claude
+desktop app, Codex CLI 0.179 and the ChatGPT desktop app as of December 2026.
+When one of them stops matching, that part shows nothing; the rest keeps
 working.
 
 ## Privacy and safety
@@ -111,6 +115,7 @@ working.
 - **What the board shows, and therefore what the hook stores:** for each session, the first line of your prompt, the session's name in the Claude app, the project folder's name, the git branch, the name of the tool in use, a file's base name, the short description the agent wrote for a command, and the steps of its checklist. It also keeps `turns.jsonl`: the start, end and session id of each turn, with no text. Text that looks like a key, token or local path is blanked before display.
 - **What it never stores:** your code, command lines, full paths, or file contents. Nothing the agent replied is stored either, unless you add `"answers": true`; then one line per finished turn is.
 - **What a tap can do.** Two things: ask the computer to bring that session (or its app) forward, and hide rows from the "Your turn" list. Any device on your network can send those two requests, not only your tablet. Neither can approve a permission, answer a question or send a message. To make the tablet display-only, install with `python3 install.py install --no-touch`.
+- **With `claude_app`, the Claude app's own files are only read.** It keeps one file per conversation, which also holds that conversation's settings and permissions. The board keeps the name, the folder's name, a few times and marks, the line saying what the agent needs from you and the line saying what it did (those two only with `answers`), in memory; none of it is written to disk.
 - **The other apps are only read.** ChatGPT, Codex and Antigravity are opened read-only: never a cookie, a login or a ChatGPT message. For a running Antigravity conversation, only the state number of its last steps is read, never their text. Their indexes are SQLite databases in write-ahead mode, so reading them can create or touch the small `-shm` side file next to them; nothing else is written there.
 
 ## Good to know

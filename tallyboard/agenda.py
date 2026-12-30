@@ -7,8 +7,9 @@ The console has no calendar access of its own. A scheduled Claude task writes
      "events": [{"title": "...", "start": "2026-11-30T11:00:00-08:00", "end": "2026-11-30T11:30:00-08:00"}]}
 
 This file only validates and trims it: timed events that have not ended, the
-next few, titles capped. All-day entries (birthdays) are left out. Nothing is
-shown once the file is more than a day and a half old.
+next few, titles capped. All-day entries (birthdays) are left out, and something
+that repeats shows its next time only. Nothing is shown once the file is more
+than a day and a half old.
 """
 import json
 from datetime import datetime
@@ -53,5 +54,7 @@ def view(path, now):
         title = ' '.join(entry['title'].split())[:80]
         if title:
             events.append({'title': title, 'start': start})
-    events.sort(key=lambda event: event['start'])
-    return {'events': events[:SHOWN]}
+    upcoming = {}
+    for event in sorted(events, key=lambda event: event['start']):
+        upcoming.setdefault(event['title'], event)
+    return {'events': list(upcoming.values())[:SHOWN]}

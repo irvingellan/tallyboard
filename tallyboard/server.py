@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agenda  # noqa: E402
 import antigravity  # noqa: E402
 import chatgpt  # noqa: E402
+import claude_app  # noqa: E402
 import codex  # noqa: E402
 import day  # noqa: E402
 import demo  # noqa: E402
@@ -41,6 +42,8 @@ ASSETS = {
 PRIVATE_NETWORKS = [ipaddress.ip_network(n) for n in ('127.0.0.0/8', '192.168.0.0/16', '10.0.0.0/8', '172.16.0.0/12')]
 CONFIG_KEYS = set(DEFAULTS) | {'brightness'}
 LANGUAGES = ('en', 'pt-BR')
+DISMISSED_S = 8 * 86400  # a day longer than any question stays listed
+SAME_END_S = 15          # the hook and the app note one end a few seconds apart
 DEFAULT_STATE_DIR = '~/.local/state/tallyboard'
 
 
@@ -80,7 +83,7 @@ def build_id():
     digest = hashlib.sha256()
     for name, _ in ASSETS.values():
         digest.update((STATIC / name).read_bytes())
-    for name in ('server.py', 'sources.py', 'state.py', 'demo.py', 'tablet.py', 'sound.py', 'usage.py', 'codex.py', 'agenda.py', 'antigravity.py', 'day.py', 'chatgpt.py'):
+    for name in ('server.py', 'sources.py', 'state.py', 'demo.py', 'tablet.py', 'sound.py', 'usage.py', 'codex.py', 'agenda.py', 'antigravity.py', 'day.py', 'chatgpt.py', 'claude_app.py'):
         digest.update((STATIC.parent / name).read_bytes())
     return digest.hexdigest()[:12]
 
@@ -146,7 +149,7 @@ class Console:
         for item in self.collector.snapshot():
             if item['id'] == item_id and item.get('awaiting'):
                 with self.lock:
-                    self.dismissed = {key: at for key, at in self.dismissed.items() if self.clock() - at < 86400}
+                    self.dismissed = {key: at for key, at in self.dismissed.items() if self.clock() - at < DISMISSED_S}
                     self.dismissed[item_id] = item['ended_at']
                     self.save_dismissed()
                 return True
@@ -171,7 +174,7 @@ class Console:
             with self.lock:
                 if self.recorder:
                     self.recorder.note(items)
-                items = [dict(item, awaiting=False) if item.get('awaiting') and self.dismissed.get(item['id']) == item['ended_at'] else item
+                items = [dict(item, awaiting=False) if item.get('awaiting') and item['ended_at'] <= self.dismissed.get(item['id'], 0) + SAME_END_S else item
                          for item in items]
                 view = build_view(items, now, config, memory=self.memory)
         view['build'] = self.build
@@ -328,7 +331,8 @@ def main(argv=None):
         extra.append(codex.CodexSource(settings, answers=codex.answers_enabled(config_path)))
     if antigravity.enabled(config_path):
         extra.append(antigravity.AntigravitySource(settings))
-    collector = Collector(DropinSource(state_dir / 'agents.d', settings), extra=extra)
+    app = claude_app.ClaudeApp(settings, answers=codex.answers_enabled(config_path)) if claude_app.enabled(config_path) else None
+    collector = Collector(DropinSource(state_dir / 'agents.d', settings), extra=extra, app=app)
     console = Console(collector, config_path, allow_demo=args.allow_demo, allow_focus=args.allow_focus)
     minder = tablet.load(config_path)
     if minder:

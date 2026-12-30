@@ -89,8 +89,9 @@ class DropinSource:
 class Collector:
     """Single-flight cache so a slow source can never stack up requests."""
 
-    def __init__(self, dropin, min_interval=2.5, extra=()):
+    def __init__(self, dropin, min_interval=2.5, extra=(), app=None):
         self.dropin = dropin
+        self.app = app  # completes the hook's items with what the agent's own app knows about them
         self.min_interval = min_interval
         self.extra = list(extra)  # further read-only sources, each with read() -> items
         self._kept = {}           # source index -> (its last good answer, when)
@@ -100,7 +101,7 @@ class Collector:
 
     def link(self, item_id):
         """What `open` needs to bring this item's own app forward, or None."""
-        for source in [self.dropin] + self.extra:
+        for source in [self.dropin, self.app] + self.extra:
             found = getattr(source, 'links', {}).get(item_id)
             if found:
                 return found
@@ -114,6 +115,11 @@ class Collector:
             return self._value  # someone else is refreshing; serve what we have
         try:
             items = self.dropin.read()
+            if self.app:
+                try:
+                    items = self.app.complete(items, self.dropin.links)
+                except Exception:
+                    pass  # its files belong to another program: without them the hook still fills the board
             for index, source in enumerate(self.extra):
                 try:
                     self._kept[index] = (source.read(), time.monotonic())

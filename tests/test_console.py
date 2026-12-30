@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 APP = HERE.parent / 'tallyboard'
 sys.path.insert(0, str(APP))
 
+import claude_app  # noqa: E402
 import demo  # noqa: E402
 import server  # noqa: E402
 import sources  # noqa: E402
@@ -71,7 +72,7 @@ class StateTest(unittest.TestCase):
                          work('blocked', 'old', blocked_since=NOW - 500, reason_kind='input'))
         self.assertEqual(view['mode'], 'blocked')
         self.assertEqual(view['focus']['id'], 'dropin:codex:old')
-        self.assertEqual(view['counts'], {'active': 1, 'waiting': 2, 'done': 0, 'failed': 1, 'awaiting': 0, 'projects': 1})
+        self.assertEqual(view['counts'], {'active': 1, 'waiting': 2, 'done': 0, 'failed': 1, 'awaiting': 0, 'overdue': 0, 'projects': 1})
         self.assertEqual([i['state'] for i in view['queue']], ['blocked', 'running'])
 
     def test_fresh_failure_headlines_over_running_then_yields(self):
@@ -142,7 +143,7 @@ class StateTest(unittest.TestCase):
     def test_every_demo_scenario_builds(self):
         modes = {name: build_view(demo.scenario(name, NOW)[1], NOW)['mode'] for name in demo.SCENARIOS}
         self.assertEqual(modes, {'team': 'running', 'plan': 'running', 'asks': 'done', 'idle': 'idle', 'running': 'running', 'blocked': 'blocked', 'question': 'blocked', 'ambient': 'blocked',
-                                 'waiting': 'idle', 'done': 'done', 'failed': 'failed', 'multi': 'blocked'})
+                                 'waiting': 'idle', 'overdue': 'idle', 'done': 'done', 'failed': 'failed', 'multi': 'blocked'})
         agenda, usage = demo.extras('idle', NOW)
         started = lambda at: demo.scenario('running', at)[1][0]['started_at']
         self.assertEqual(started(NOW + 1), started(NOW + 30))  # pinned to the minute: the timer ticks instead of snapping back
@@ -466,6 +467,15 @@ class HookTest(unittest.TestCase):
         self.assertNotIn(None, view['awaiting_more'][0].values())  # sent every few seconds: only what is filled in
         self.assertEqual(build_view([], NOW)['awaiting_more'], [])
 
+    def test_a_question_waits_a_week_and_finished_work_six_hours(self):
+        row = lambda n, hours, **extra: from_dropin(dict({'agent': 'claude', 'session': n, 'state': 'done', 'updated_at': NOW - hours * 3600, 'awaiting': True}, **extra), NOW)
+        view = build_view([row('new', 1), row('old', 7), row('asks', 7, ask='Ok?'), row('asked', 30, ask='Ok?'), row('older', 100, ask='Go?'), row('gone', 200, ask='Ok?')], NOW)
+        names = lambda key: [i['id'].split(':')[-1] for i in view[key]]
+        self.assertEqual((names('awaiting'), names('overdue')), (['asks', 'new'], ['asked', 'older']))
+        self.assertEqual((view['counts']['awaiting'], view['counts']['overdue'], view['mode']), (2, 2, 'idle'))  # the number on the board is today's
+        self.assertNotIn(None, view['overdue'][0].values())
+        self.assertEqual(len(build_view([row('q%d' % n, 30, ask='Ok?') for n in range(70)], NOW)['overdue']), 60)
+
     def test_a_row_waved_off_stays_off_after_a_restart_and_a_source_that_blinks(self):
         rows = lambda *ids: [from_dropin({'agent': 'claude', 'session': n, 'state': 'done', 'updated_at': NOW - 600, 'awaiting': True}, NOW) for n in ids]
         with tempfile.TemporaryDirectory() as folder:
@@ -484,11 +494,33 @@ class HookTest(unittest.TestCase):
             self.assertEqual((shown(console), shown(make())), (['b'], ['b']))
             (Path(folder) / 'dismissed.json').write_text('{"dropin:claude:a": "x", "y": [')
             self.assertEqual(shown(make()), ['a', 'b'])  # a damaged file only forgets
-            (Path(folder) / 'dismissed.json').write_text(json.dumps({'old': NOW - 90000, 'odd': 'x', 'dropin:claude:a': NOW - 600}))
+            (Path(folder) / 'dismissed.json').write_text(json.dumps({'old': NOW - 9 * 86400, 'odd': 'x', 'dropin:claude:a': NOW - 600}))
             console = make()
             self.assertEqual(shown(console), ['b'])
             console.dismiss('dropin:claude:b')
             self.assertEqual(sorted(json.loads((Path(folder) / 'dismissed.json').read_text())), ['dropin:claude:a', 'dropin:claude:b'])
+
+    def test_a_question_waved_off_stays_off_for_as_long_as_it_could_be_listed(self):
+        time = [NOW]
+        row = lambda n, at: from_dropin({'agent': 'claude', 'session': n, 'state': 'done', 'updated_at': at, 'awaiting': True, 'ask': 'Ok?'}, time[0])
+        with tempfile.TemporaryDirectory() as folder:
+            feed = [[row('a', NOW - 600)]]
+
+            class Fixed:
+                def snapshot(self): return feed[0]
+
+            make = lambda: server.Console(Fixed(), config_path=Path(folder) / 'config.json', clock=lambda: time[0], allow_focus=True)
+            shown = lambda console: [i['id'].split(':')[-1] for name in ('awaiting', 'overdue') for i in console.state()[name]]
+            self.assertTrue(make().dismiss('dropin:claude:a'))
+            feed[0] = [row('a', NOW - 597)]  # the app's own record of the same end, read by its own clock
+            self.assertEqual(shown(make()), [])
+            time[0] = NOW + 5 * 86400
+            feed[0] = [row('a', NOW - 597), row('b', NOW + 5 * 86400 - 60)]
+            console = make()
+            self.assertTrue(console.dismiss('dropin:claude:b'))
+            self.assertEqual((shown(console), shown(make())), ([], []))
+            feed[0] = [row('a', NOW - 500)]  # another turn ended: it is the person's turn again
+            self.assertEqual(shown(make()), ['a'])
 
     def test_hook_marks_your_turn_and_finds_the_desktop_session(self):
         event = lambda name, **extra: dict({'hook_event_name': name, 'session_id': 'cli-1', 'cwd': str(HERE)}, **extra)
@@ -862,6 +894,150 @@ class CodexTest(unittest.TestCase):
         self.assertIn(inspect.getsource(state.closing), (APP / 'hooks' / 'claude_code_hook.py').read_text(encoding='utf-8'))
 
 
+class ClaudeAppTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        (self.root / 'account' / 'org').mkdir(parents=True)
+
+    def chat(self, n, ago=600, need=None, **extra):
+        """The file the app keeps for conversation n, whose last turn ended `ago` seconds ago."""
+        ident = 'local_%08d-0000-0000-0000-000000000000' % n
+        raw = {'sessionId': ident, 'cliSessionId': 'cli-%d' % n, 'title': 'Chat %d' % n, 'originCwd': '/work/shop', 'lastAssistantUuid': 'last',
+               'lastTurnEdgeAt': (NOW - ago) * 1000, 'connectors': {'note': 'private setting'}, 'turnWrapUp': {'description': 'Wrapped up %d' % n},
+               'postTurnSummary': {'status_category': 'blocked' if need else 'completed', 'status_detail': 'detail', 'needs_action': need or '', 'summarizes_uuid': 'last'}}
+        raw.update(extra)
+        path = self.root / 'account' / 'org' / (ident + '.json')
+        path.write_text(json.dumps(raw))
+        os.utime(str(path), (NOW - 5, NOW - 5))
+        return path
+
+    def hooked(self, n, **extra):
+        return from_dropin(dict({'agent': 'claude', 'session': 'cli-%d' % n, 'state': 'done', 'awaiting': True, 'updated_at': NOW - 601, 'said': 'All set.'}, **extra), NOW)
+
+    def read(self, *items, answers=True):
+        self.app = claude_app.ClaudeApp(root=self.root, answers=answers)
+        return self.app.complete(list(items), {}, NOW)
+
+    def test_a_question_outlives_the_session_that_asked_it(self):
+        self.chat(1, ago=2 * 86400, need='Can I delete the old backups?')
+        item, = self.read()
+        self.assertEqual((item['id'], item['state'], item['awaiting'], item['quiet'], item['touch']), ('dropin:claude:cli-1', 'done', True, True, True))
+        self.assertEqual((item['session_title'], item['project'], item['ask'], item['ended_at']), ('Chat 1', 'shop', 'Can I delete the old backups?', NOW - 2 * 86400))
+        self.assertEqual(self.app.links, {item['id']: ('claude://claude.ai/epitaxy/local_00000001-0000-0000-0000-000000000000',)})
+        view = build_view([item], NOW)
+        self.assertEqual((view['mode'], len(view['overdue']), view['awaiting'], view['recent']), ('idle', 1, [], []))
+
+    def test_finished_work_is_still_listed_after_the_app_restarts(self):
+        self.chat(1)
+        self.chat(2, ago=7 * 3600)
+        item, = self.read()
+        self.assertEqual((item['id'], item['ask'], item['said'], item['awaiting']), ('dropin:claude:cli-1', None, 'Wrapped up 1', True))
+        self.assertEqual(build_view([item], NOW)['mode'], 'idle')  # listed, never announced a second time
+
+    def test_what_it_needs_is_shown_even_when_its_last_line_was_no_question(self):
+        self.chat(1, need='plug the printer in and say "ready"')
+        self.chat(2, need='pick a colour')
+        first, second = self.read(self.hooked(1), self.hooked(2, ask='Blue or green?'))
+        self.assertEqual((first['ask'], first['quiet'], first['ended_at']), ('plug the printer in and say "ready"', False, NOW - 601))
+        self.assertEqual(second['ask'], 'Blue or green?')  # its own words are better than a summary of them
+
+    def test_the_question_on_the_apps_own_answer_box_comes_first(self):
+        self.chat(1, need='choose', answerBox={'afterUuid': 'last', 'ask': 'Tea or coffee?'})
+        self.chat(2, need='choose', answerBox={'afterUuid': 'earlier', 'ask': 'Answered long ago?'})
+        self.assertEqual([i['ask'] for i in self.read()], ['Tea or coffee?', 'choose'])
+
+    def test_what_is_working_archived_stale_or_too_old_does_not_wait(self):
+        self.chat(1, need='x', turnOpenAt=NOW * 1000)
+        self.chat(2, need='x', isArchived=True)
+        self.chat(3, need='x', lastAssistantUuid='newer')
+        self.chat(4, need='x', ago=8 * 86400)
+        self.chat(5, postTurnSummary=None)
+        self.assertEqual(self.read(), [])
+        self.assertEqual(self.read(self.hooked(2)), [])  # archived while its row was still up
+        running = from_dropin({'agent': 'claude', 'session': 'cli-1', 'state': 'running', 'updated_at': NOW}, NOW)
+        self.assertEqual(self.read(running), [dict(running, session_title='Chat 1')])  # at work: named, nothing else
+
+    def test_a_scheduled_task_that_only_finished_is_nobodys_turn(self):
+        self.chat(1, scheduledTaskId='daily')
+        self.chat(2, scheduledTaskId='daily', need='Which calendar?')
+        self.assertEqual([(i['id'], i['awaiting'], i['quiet']) for i in self.read(self.hooked(1), self.hooked(2))],
+                         [('dropin:claude:cli-1', False, True), ('dropin:claude:cli-2', True, False)])
+        self.assertEqual([i['id'] for i in self.read()], ['dropin:claude:cli-2'])
+
+    def test_work_that_goes_on_by_itself_is_nobodys_turn(self):
+        self.chat(1, postTurnSummary={'status_category': 'completed', 'goes_on': True, 'summarizes_uuid': 'last'})
+        self.assertEqual([(i['awaiting'], i['quiet']) for i in self.read(self.hooked(1))], [(False, True)])
+        self.assertEqual(self.read(), [])
+        self.assertTrue(self.read(self.hooked(1, ask='Blue or green?'))[0]['awaiting'])
+
+    def test_a_row_carries_the_name_the_conversation_has_now(self):
+        self.chat(1, title='Renamed since')
+        self.chat(2, title=None)
+        self.assertEqual([i['session_title'] for i in self.read(self.hooked(1, session_title='Old name'), self.hooked(2, session_title='Kept'))], ['Renamed since', 'Kept'])
+
+    def test_two_files_of_one_session_are_one_row(self):
+        for n in (1, 2):
+            self.chat(n, need='Ok?', cliSessionId='cli-1')
+        self.assertEqual((len(self.read()), len(self.read(self.hooked(1)))), (1, 1))
+
+    def test_a_conversation_the_app_moved_to_a_new_session_is_one_row(self):
+        self.chat(1, need='Ok?', cliSessionId='cli-new')
+        app = claude_app.ClaudeApp(root=self.root, answers=True)
+        link = {'dropin:claude:cli-1': ('claude://claude.ai/epitaxy/local_00000001-0000-0000-0000-000000000000',)}
+        self.assertEqual([i['id'] for i in app.complete([self.hooked(1)], link, NOW)], ['dropin:claude:cli-1'])
+
+    def test_without_answers_only_the_name_reaches_the_board(self):
+        self.chat(1, need='send the contract to Maria')
+        self.chat(2)
+        items = self.read(answers=False)
+        self.assertEqual([(i['session_title'], i['ask'], i['said']) for i in items], [('Chat 1', '@waiting', None), ('Chat 2', None, None)])
+        self.assertEqual(self.read(self.hooked(1), answers=False)[0]['ask'], '@waiting')
+        for word in ('contract', 'Wrapped', 'private setting'):
+            self.assertNotIn(word, json.dumps(items) + repr(self.app.files))
+
+    def test_only_a_changed_file_is_read_again_and_a_half_written_one_keeps_its_last_answer(self):
+        path = self.chat(1, need='Ok?')
+        self.chat(2, need='Go?')
+        app = claude_app.ClaudeApp(root=self.root, answers=True)
+        with mock.patch.object(claude_app, 'summary', wraps=claude_app.summary) as parsed:
+            for expected in (2, 2):
+                self.assertEqual(len(app.complete([], {}, NOW)), 2)
+                self.assertEqual(parsed.call_count, expected)
+            path.write_text('{"sessionId": "loc')
+            os.utime(str(path), (NOW - 1, NOW - 1))
+            self.assertEqual([i['ask'] for i in app.complete([], {}, NOW)], ['Ok?', 'Go?'])
+            self.chat(1, need='And now?')
+            self.assertEqual([i['ask'] for i in app.complete([], {}, NOW)], ['And now?', 'Go?'])
+            path.unlink()
+            self.assertEqual([i['ask'] for i in app.complete([], {}, NOW)], ['Go?'])
+
+    def test_odd_files_and_a_missing_folder_show_nothing(self):
+        for n, odd in enumerate(([], 'x', {'sessionId': 'local_x; rm -rf /'}, {'sessionId': 7})):
+            path = self.root / 'account' / 'org' / ('local_odd%d.json' % n)
+            path.write_text(json.dumps(odd))
+            os.utime(str(path), (NOW, NOW))
+        self.chat(1, need='x', title=None, originCwd=7, cliSessionId=None, lastTurnEdgeAt='soon', postTurnSummary=['x'], answerBox='x', turnWrapUp=3)
+        self.assertEqual(self.read(), [])
+        self.assertEqual(claude_app.ClaudeApp(root=self.root / 'nowhere').complete([], {}, NOW), [])
+
+    def test_the_board_opens_what_the_app_remembers_and_survives_its_trouble(self):
+        self.chat(1, need='Ok?')
+        with tempfile.TemporaryDirectory() as folder, mock.patch('time.time', return_value=NOW):
+            app = claude_app.ClaudeApp(root=self.root, answers=True)
+            board = Collector(DropinSource(folder), min_interval=0, app=app)
+            self.assertEqual([i['id'] for i in board.snapshot()], ['dropin:claude:cli-1'])
+            self.assertEqual(board.link('dropin:claude:cli-1')[0][:27], 'claude://claude.ai/epitaxy/')
+            (Path(folder) / 'a.json').write_text(json.dumps({'agent': 'claude', 'session': 's', 'state': 'running', 'updated_at': NOW}))
+            with mock.patch.object(app, 'complete', side_effect=TypeError('a shape nobody has seen')):
+                self.assertEqual([i['id'] for i in board.snapshot()], ['dropin:claude:s'])
+        config = self.root / 'config.json'
+        for text, on in (('{"claude_app": true}', True), ('{"claude_app": 1}', False), ('{', False)):
+            config.write_text(text)
+            self.assertIs(claude_app.enabled(config), on)
+
+
 class ChatGPTTest(unittest.TestCase):
     A, B, C, D = ['6b29a6b8-fa10-8332-98a3-00000000000%d' % n for n in range(4)]
 
@@ -1015,6 +1191,9 @@ class AgendaTest(unittest.TestCase):
             path.write_text(json.dumps({'updated_at': NOW - 60, 'events': events}))
             self.assertEqual(agenda.view(path, NOW), {'events': [{'title': 'Em andamento', 'start': NOW - 600}, {'title': 'Depois', 'start': NOW + 7200}]})
             self.assertIsNone(agenda.view(path, NOW + agenda.STALE_S + 120))
+            daily = [{'title': 'Stretch', 'start': iso(day * 86400 + 600)} for day in range(5)]
+            path.write_text(json.dumps({'updated_at': NOW - 60, 'events': daily + [{'title': 'Pay the card', 'start': iso(2 * 86400)}, {'title': 'Dentist', 'start': iso(4 * 86400)}]}))
+            self.assertEqual([e['title'] for e in agenda.view(path, NOW)['events']], ['Stretch', 'Pay the card', 'Dentist'])  # a daily reminder is one row, not all three
             for junk in ('[]', '{"events": 3}', 'nope', '{"updated_at": true, "events": []}'):
                 path.write_text(junk)
                 self.assertIsNone(agenda.view(path, NOW))

@@ -29,6 +29,7 @@ function browser() {
   const on = attributes => { const target = node(); target.getAttribute = name => attributes[name] || null; return { target }; };
   const answer = value => { const asked = requests.filter(x => x.method === 'GET').pop(); asked.respond(value); };
   return { context, requests, timers, nodes, answer, tap: attributes => { events.touchstart(on(attributes)); events.touchend(); events.click(on(attributes)); },
+    press(attributes) { events.touchstart(on(attributes)); }, release() { events.touchend(); },
     get sent() { return requests.filter(x => x.method === 'POST').map(x => decodeURIComponent(x.url)); }, get reloads() {return reloads;},
     advance(ms) {now+=ms;for (const [id,t] of Array.from(timers)) if(t.at<=now && timers.has(id)){timers.delete(id);t.fn();}context.tick();} };
 }
@@ -159,4 +160,66 @@ test('a display-only board opens the list but offers nothing to press in it', ()
   assert.equal(b.nodes.get('allClear').style.display, 'none');
   b.tap({ 'data-do': 'clear' }); b.tap({ 'data-do': 'clear' });
   assert.deepEqual(b.sent, []);
+});
+
+/* lets the board run for a while, the computer answering every two seconds */
+const run = (b, from, seconds, answer) => { for (let s = 2; s <= seconds; s += 2) { b.advance(2000); b.answer(answer(from + s)); } };
+const old = (id, extra) => row(id, { ask: id + '?', ended_at: 1791230000 - 200000, ...extra });
+const quietDesk = extra => view({ mode: 'idle', focus: null, touch: true, counts: { active: 0, waiting: 0, done: 0, projects: 0, awaiting: 0, overdue: 3 },
+  awaiting: [], awaiting_more: [], overdue: [old('o1'), old('o2'), old('o3')], ...extra });
+
+test('the idle screen brings back one old question at a time, another one each minute', () => {
+  const b = browser(), shown = () => b.nodes.get('idleLate').innerHTML.match(/data-aw="\w+"/g).join();
+  b.answer(quietDesk());
+  assert.equal(b.context.document.body.className, 'm-idle has-late');
+  const seen = [], count = [];
+  for (let minute = 0; minute < 4; minute++) { seen.push(shown()); count.push(b.nodes.get('lateCount').textContent); run(b, 1791230000 + minute * 60, 60, now => quietDesk({ now })); }
+  assert.deepEqual(new Set(seen).size, 3);
+  assert.equal(seen[3], seen[0]);
+  assert.deepEqual(count.slice(0, 3).sort(), ['1 of 3', '2 of 3', '3 of 3']);
+  b.answer(quietDesk({ rev: '2', overdue: [old('o1')] }));
+  assert.equal(b.nodes.get('lateCount').textContent, '');
+  b.answer(quietDesk({ rev: '3', overdue: [] }));
+  assert.equal(b.context.document.body.className, 'm-idle');
+  b.answer(quietDesk({ rev: '4', overdue: undefined }));  // a computer that was not updated yet
+  assert.equal(b.context.document.body.className, 'm-idle');
+});
+
+test('the question under a finger does not change before the finger leaves', () => {
+  const b = browser(), shown = () => b.nodes.get('idleLate').innerHTML.match(/data-aw="(\w+)"/)[1];
+  b.answer(quietDesk({ now: 1791230039.5 }));  // half a second before the clock's next minute
+  const first = shown();
+  b.press({ 'data-aw': first });
+  b.advance(700);
+  assert.equal(shown(), first);
+  b.release();
+  b.advance(1000);
+  assert.notEqual(shown(), first);
+  assert.deepEqual(b.sent, []);
+});
+
+test('old questions leave room for three new ones, and the hint counts them all', () => {
+  const b = browser(), rows = () => b.nodes.get('idleAwaiting').innerHTML.match(/data-aw=/g).length;
+  const desk = extra => crowd({ mode: 'idle', focus: null, ...extra });
+  b.answer(desk());
+  assert.deepEqual([rows(), b.nodes.get('idleMore').textContent], [5, 'see all 7']);
+  b.answer(desk({ rev: '2', overdue: [old('o1'), old('o2')] }));
+  assert.deepEqual([rows(), b.nodes.get('idleMore').textContent], [3, 'see all 9']);
+  assert.equal(b.context.document.body.className, 'm-idle has-wait has-late');
+  b.answer(desk({ rev: '3', awaiting: [row('q1', { ask: 'Ship it?' })], awaiting_more: [], overdue: [old('o1')] }));
+  assert.equal(b.nodes.get('idleMore').textContent, '');  // both are on screen
+});
+
+test('the whole list keeps old questions apart, and clearing never takes one', () => {
+  const b = browser(); b.answer(crowd({ overdue: [old('o1'), old('o2', { ask: '@waiting' })] }));
+  assert.match(b.nodes.get('late').innerHTML, /data-aw="o[12]"/);  // one of them beside an agent at work
+  b.tap({ 'data-do': 'open' });
+  const needs = b.nodes.get('allNeeds').innerHTML;
+  assert.deepEqual(needs.match(/data-aw="\w+"|Still waiting for you · 2/g), ['data-aw="q1"', 'data-aw="x1"', 'Still waiting for you · 2', 'data-aw="o1"', 'data-aw="o2"']);
+  assert.match(b.nodes.get('needsHead').textContent, / · 4$/);
+  b.tap({ 'data-do': 'clear' }); b.tap({ 'data-do': 'clear' });
+  assert.deepEqual(b.sent.map(url => url.split('id=')[1]).sort(), ['f1', 'f2', 'f3', 'f4', 'f5']);
+  b.advance(2000);
+  b.answer(crowd({ rev: '2', awaiting: [row('f1')], awaiting_more: [], overdue: [old('o1')] }));
+  assert.doesNotMatch(b.nodes.get('allNeeds').innerHTML, /Nothing to answer/);
 });

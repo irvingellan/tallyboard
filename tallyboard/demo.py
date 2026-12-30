@@ -5,7 +5,7 @@ Demo data never mixes with real sessions and is always labelled on screen.
 import day as day_line
 from state import _item, agent_label, humanize_error
 
-SCENARIOS = ('team', 'idle', 'waiting', 'running', 'plan', 'asks', 'blocked', 'question', 'ambient', 'done', 'failed', 'multi')
+SCENARIOS = ('team', 'idle', 'waiting', 'overdue', 'running', 'plan', 'asks', 'blocked', 'question', 'ambient', 'done', 'failed', 'multi')
 CYCLE_SECONDS = 12
 
 
@@ -48,8 +48,15 @@ def scenario(name, now):
         dict(_job('gemini', 'done', now, project='recipe-notes', title='finish the recent recipes screen',
                   started_at=now - 9000, ended_at=now - 8200, duration_s=800), id='demo:w3', awaiting=True, session_title='Recent recipes screen'),
     ]
+    days = [
+        dict(_job('claude', 'done', now, project='bakery-site', title='plan the summer menu page', started_at=now - 2 * 86400 - 900, ended_at=now - 2 * 86400, duration_s=900),
+             id='demo:o1', ask='The summer menu page is ready to go. Do you want the prices on it, or only on the order page?', awaiting=True, session_title='Summer menu page'),
+        dict(_job('codex', 'done', now, project='price-watcher', title='pick a host for the scraper', started_at=now - 5 * 86400 - 600, ended_at=now - 5 * 86400, duration_s=600),
+             id='demo:o2', ask='Which of the two hosts should run the scraper?', awaiting=True, session_title='Where the scraper runs'),
+    ]
     items = {
         'idle': [], 'running': [running], 'blocked': [blocked],
+        'overdue': waiting + days,
         'question': [dict(blocked, agent='claude', agent_label=agent_label('claude'), id='demo:q', reason_kind='input',
                           reason='@question', session_title='Checkout redesign')],
         'waiting': waiting,
