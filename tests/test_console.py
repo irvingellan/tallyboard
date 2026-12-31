@@ -6,6 +6,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 import urllib.error
@@ -19,6 +20,7 @@ APP = HERE.parent / 'tallyboard'
 sys.path.insert(0, str(APP))
 
 import claude_app  # noqa: E402
+import day  # noqa: E402
 import demo  # noqa: E402
 import server  # noqa: E402
 import sources  # noqa: E402
@@ -143,11 +145,14 @@ class StateTest(unittest.TestCase):
     def test_every_demo_scenario_builds(self):
         modes = {name: build_view(demo.scenario(name, NOW)[1], NOW)['mode'] for name in demo.SCENARIOS}
         self.assertEqual(modes, {'team': 'running', 'plan': 'running', 'asks': 'done', 'idle': 'idle', 'running': 'running', 'blocked': 'blocked', 'question': 'blocked', 'ambient': 'blocked',
-                                 'waiting': 'idle', 'overdue': 'idle', 'done': 'done', 'failed': 'failed', 'multi': 'blocked'})
+                                 'waiting': 'idle', 'overdue': 'idle', 'finished': 'idle', 'done': 'done', 'failed': 'failed', 'multi': 'blocked'})
         agenda, usage = demo.extras('idle', NOW)
         started = lambda at: demo.scenario('running', at)[1][0]['started_at']
         self.assertEqual(started(NOW + 1), started(NOW + 30))  # pinned to the minute: the timer ticks instead of snapping back
         self.assertEqual((len(agenda['events']), len(usage['windows'])), (3, 3))
+        rows = demo.finished('finished', NOW)
+        self.assertTrue(rows and all(row['at'] < NOW and row['title'] for row in rows))
+        self.assertIsNone(demo.finished('idle', NOW))
 
 
 class SourcesTest(unittest.TestCase):
@@ -669,6 +674,97 @@ class HookTest(unittest.TestCase):
             self.assertEqual((view['worked_s'], view['turns']), (1560, 2))
 
 
+class FinishedTest(unittest.TestCase):
+    """What got done today: turns.jsonl says which conversations worked and until when, the board's items say what came of it."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path, self.start, self.done = Path(folder.name) / 'turns.jsonl', day.dawn(NOW), day.Finished()
+
+    def turn(self, session, start, end, **extra):
+        """One line of the log, in seconds after the day began."""
+        with self.path.open('a') as handle:
+            handle.write(json.dumps(dict({'s': self.start + start, 'e': self.start + end, 'id': session}, **extra)) + '\n')
+
+    def item(self, session, end=None, said=None, **extra):
+        """That conversation as the board has it: finished at `end`, or at work right now."""
+        at = self.start + 50000 if end is None else self.start + end
+        return from_dropin(dict({'agent': 'claude', 'session': session, 'session_title': 'About ' + session, 'state': 'running' if end is None else 'done',
+                                 'updated_at': at, 'said': said, 'awaiting': True}, **extra), self.start + 50000)
+
+    def seen(self, *items):
+        return [(line['title'], line['text'], line['at'] - self.start) for line in self.done.view(self.path, self.start + 50000, items)]
+
+    def test_the_day_runs_from_six_to_six(self):
+        at = lambda *when: time.mktime(when + (0, 0, 0, -1))
+        self.assertEqual(day.dawn(at(2026, 12, 30, 3, 30)), at(2026, 12, 29, 6, 0))  # still the same evening for whoever is at the desk
+        self.assertEqual(day.dawn(at(2026, 12, 30, 6, 0)), at(2026, 12, 30, 6, 0))
+        self.assertEqual(day.dawn(at(2027, 1, 1, 0, 5)), at(2026, 12, 31, 6, 0))
+
+    def test_real_work_is_one_line_per_conversation_newest_first(self):
+        self.turn('early', -5000, -100)
+        self.turn('menu', 100, 800)
+        self.turn('chat', 900, 930)               # an answer, not a job
+        self.turn('site', 1000, 1090, part=True)  # stopped to ask, then went on for another 40 s
+        self.turn('site', 5000, 5040)
+        self.turn('menu', 6000, 6020)             # "yes, publish it": the same job, with later news
+        self.turn('nameless', 7000, 7900)
+        self.turn('0123456789abc', 8000, 8900, a='codex')
+        self.turn('later', 60000, 61000)
+        items = [self.item('early', -100, 'x'), self.item('menu', 6020, 'Published.'), self.item('chat', 930, 'Noon.'), self.item('site', 5040),
+                 self.item('0123456789abcdef', 8900, 'Moved the tests.', agent='codex')]
+        self.assertEqual(self.seen(*items), [('About 0123456789abcdef', 'Moved the tests.', 8900), ('About menu', 'Published.', 6020), ('About site', None, 5040)])
+
+    def test_a_result_outlives_the_turn_that_brought_it(self):
+        ready = [('About menu', 'The menu is ready.', 800)]
+        self.turn('menu', 100, 800)
+        self.assertEqual(self.seen(self.item('menu', 800, 'The menu is ready.')), ready)
+        self.assertEqual(self.seen(self.item('menu')), ready)  # at work again: the app has already forgotten what it said
+        self.assertEqual(self.seen(), ready)                   # and now its session is closed
+        self.turn('menu', 900, 1500)
+        self.assertEqual(self.seen(self.item('menu', 1500, ask='Publish it?')), [('About menu', 'The menu is ready.', 1500)])
+        self.done = day.Finished()                             # the board restarted: the name is what is left
+        self.assertEqual(self.seen(self.item('menu')), [('About menu', None, 1500)])
+
+    def test_the_words_of_an_earlier_turn_are_not_pinned_on_todays(self):
+        old = self.item('menu', -4000, 'Old news.')
+        self.turn('menu', -5000, -4000)
+        self.assertEqual(len(self.done.view(self.path, self.start - 3000, [old])), 1)
+        self.assertEqual(self.seen(old), [])
+        self.turn('menu', 100, 800)
+        self.assertEqual(self.seen(old), [('About menu', None, 800)])
+
+    def test_a_turn_that_only_brought_a_question_is_not_done(self):
+        self.turn('menu', 100, 800)
+        self.turn('site', 900, 1800)
+        asks = [self.item('menu', 800, ask='Which photo?'), self.item('site', 1800, 'The site is ready.', ask='Publish it?')]
+        self.assertEqual(self.seen(*asks), [('About site', 'The site is ready.', 1800)])
+
+    def test_scheduled_and_broken_turns_are_nobodys_finished_work(self):
+        self.turn('daily', 100, 800)
+        self.turn('broke', 900, 1800, a='codex')
+        self.assertEqual(self.seen(self.item('daily', 800, 'Updated.', awaiting=False, quiet=True), self.item('broke', 1800, agent='codex', state='failed')), [])
+
+    def test_the_board_names_and_opens_what_got_done_even_after_its_session_closed(self):
+        class App:
+            about = [{'id': 'dropin:claude:menu', 'agent': 'claude', 'session_title': 'Summer menu', 'said': 'The menu is ready.', 'ask': None, 'state': 'done',
+                      'ended_at': self.start + 800, 'awaiting': True, 'quiet': False}]
+            links = {'dropin:claude:menu': ('claude://x',)}
+            def complete(self, items, links): return items
+        self.turn('menu', 100, 800)
+        self.turn('site', 900, 1800)
+        hooked = self.path.parent / 'agents.d'
+        hooked.mkdir()
+        for name, end in (('menu', 800), ('site', 1800)):
+            (hooked / (name + '.json')).write_text(json.dumps({'agent': 'claude', 'session': name, 'session_title': name, 'state': 'done', 'said': 'Do this now:', 'updated_at': self.start + end}))
+        config = self.path.parent / 'config.json'
+        with mock.patch('time.time', return_value=self.start + 50000):
+            view = server.Console(Collector(DropinSource(hooked), app=App()), config, clock=lambda: self.start + 50000).state()
+        self.assertEqual([(line['title'], line['text'], line['touch']) for line in view['finished']],
+                         [('site', 'Do this now:', False), ('Summer menu', 'The menu is ready.', True)])  # the app's word replaces the hook's
+
+
 class UsageTest(unittest.TestCase):
     SAMPLE = json.dumps([{'provider': 'claude', 'usage': {
         'accountEmail': 'someone@example.com',
@@ -1012,6 +1108,34 @@ class ClaudeAppTest(unittest.TestCase):
             self.assertEqual([i['ask'] for i in app.complete([], {}, NOW)], ['And now?', 'Go?'])
             path.unlink()
             self.assertEqual([i['ask'] for i in app.complete([], {}, NOW)], ['Go?'])
+
+    def test_the_result_is_the_agents_own_summary_and_never_a_question(self):
+        self.chat(1, answerBox={'afterUuid': 'last', 'recap': 'Shorter'})
+        self.chat(2, turnWrapUp=None, answerBox={'afterUuid': 'last', 'recap': 'Sent to the printer'})
+        self.chat(3, turnWrapUp=None, answerBox={'afterUuid': 'earlier', 'recap': 'Old news'})
+        self.chat(4, turnWrapUp=None, postTurnSummary={'status_category': 'blocked', 'status_detail': 'Print it in colour?', 'summarizes_uuid': 'last'})
+        self.chat(5, turnWrapUp=None, lastAssistantUuid='newer')
+        self.chat(6, turnWrapUp=None, postTurnSummary={'status_detail': 'iPhone build sent', 'summarizes_uuid': 'last'})
+        self.read()
+        self.assertEqual([about['said'] for about in self.app.about], ['Wrapped up 1', 'Sent to the printer', 'Detail', None, None, 'iPhone build sent'])
+        self.assertEqual(self.app.about[3]['ask'], 'Print it in colour?')
+        self.read(answers=False)
+        self.assertEqual({about['said'] for about in self.app.about}, {None})
+
+    def test_a_finished_row_says_what_was_achieved_not_how_the_message_began(self):
+        self.chat(1)
+        self.chat(2, turnWrapUp=None, postTurnSummary=None)
+        self.chat(3, ago=5000)  # the app has not caught up with this turn yet
+        self.assertEqual([i['said'] for i in self.read(self.hooked(1), self.hooked(2), self.hooked(3))], ['Wrapped up 1', 'All set.', 'All set.'])
+
+    def test_every_conversation_it_knows_can_be_named_and_opened(self):
+        self.chat(1, turnOpenAt=NOW * 1000, ago=0)  # at work: known since it started
+        self.chat(2, isArchived=True, ago=90000)
+        self.chat(3, scheduledTaskId='daily')
+        self.read()
+        self.assertEqual([(about['id'], about['session_title'], about['ended_at'], about['quiet']) for about in self.app.about],
+                         [('dropin:claude:cli-1', 'Chat 1', NOW, False), ('dropin:claude:cli-2', 'Chat 2', NOW - 90000, False), ('dropin:claude:cli-3', 'Chat 3', NOW - 600, True)])
+        self.assertEqual(set(self.app.links), {about['id'] for about in self.app.about})
 
     def test_odd_files_and_a_missing_folder_show_nothing(self):
         for n, odd in enumerate(([], 'x', {'sessionId': 'local_x; rm -rf /'}, {'sessionId': 7})):

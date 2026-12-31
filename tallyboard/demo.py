@@ -5,7 +5,7 @@ Demo data never mixes with real sessions and is always labelled on screen.
 import day as day_line
 from state import _item, agent_label, humanize_error
 
-SCENARIOS = ('team', 'idle', 'waiting', 'overdue', 'running', 'plan', 'asks', 'blocked', 'question', 'ambient', 'done', 'failed', 'multi')
+SCENARIOS = ('team', 'idle', 'waiting', 'overdue', 'finished', 'running', 'plan', 'asks', 'blocked', 'question', 'ambient', 'done', 'failed', 'multi')
 CYCLE_SECONDS = 12
 
 
@@ -56,7 +56,7 @@ def scenario(name, now):
     ]
     items = {
         'idle': [], 'running': [running], 'blocked': [blocked],
-        'overdue': waiting + days,
+        'overdue': waiting + days, 'finished': waiting + days[:1],
         'question': [dict(blocked, agent='claude', agent_label=agent_label('claude'), id='demo:q', reason_kind='input',
                           reason='@question', session_title='Checkout redesign')],
         'waiting': waiting,
@@ -80,6 +80,19 @@ def scenario(name, now):
         ] + waiting[:1],
     }[name]
     return name, items
+
+
+def finished(name, now):
+    """Sample list of what got done today, for the one screen that shows it."""
+    if name != 'finished':
+        return None
+    now -= now % 60
+    return [{'id': 'demo:' + ident, 'agent': agent, 'agent_label': agent_label(agent), 'title': title, 'text': text, 'at': now - ago} for ident, agent, ago, title, text in (
+        ('w2', 'codex', 3000, 'Scraper design review', 'Three things to fix in the scraper, each one written down as an issue.'),
+        ('f1', 'claude', 5400, 'Checkout redesign: live total', 'The cart total updates without a page reload, and all 42 checkout tests pass.'),
+        ('w3', 'gemini', 8200, 'Recent recipes screen', None),
+        ('f2', 'claude', 15000, 'Footer cleanup', 'Four dead links are gone from the footer.'),
+        ('f3', 'claude', 21000, 'Delivery windows', 'Every order has a delivery window now; the old column stays for a week as a backup.'))]
 
 
 def day(now):

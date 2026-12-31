@@ -105,6 +105,7 @@ class Console:
         self.dismissed = self.load_dismissed()  # item id -> the ended_at the person waved away; a new turn brings it back
         self.lock = threading.Lock()
         self.recorder = day.Recorder(Path(config_path).parent / 'turns.jsonl') if config_path else None
+        self.finished = day.Finished()
 
     def load_dismissed(self):
         try:
@@ -166,6 +167,7 @@ class Console:
     def state(self, demo_name=None):
         now = self.clock()
         config = load_config(self.config_path) if self.config_path else {}
+        finished = []
         if demo_name:
             resolved, items = demo.scenario(demo_name, now)
             view = build_view(items, now, dict(config, roster=['claude', 'chatgpt', 'codex', 'gemini'], available_agents=['claude', 'chatgpt', 'codex', 'gemini']), demo=resolved)
@@ -174,6 +176,8 @@ class Console:
             with self.lock:
                 if self.recorder:
                     self.recorder.note(items)
+                    # the app's word last: it replaces what the hook made of the same conversation
+                    finished = self.finished.view(self.recorder.path, now, items + getattr(getattr(self.collector, 'app', None), 'about', []))
                 items = [dict(item, awaiting=False) if item.get('awaiting') and item['ended_at'] <= self.dismissed.get(item['id'], 0) + SAME_END_S else item
                          for item in items]
                 view = build_view(items, now, config, memory=self.memory)
@@ -184,8 +188,9 @@ class Console:
         meter = getattr(self, 'usage', None)
         if demo_name:
             view['agenda'], view['usage'] = demo.extras(demo_name, now)
-            view['day'] = demo.day(now)
+            view['day'], view['finished'] = demo.day(now), demo.finished(view['demo'], now)
         else:
+            view['finished'] = [dict(line, touch=self.collector.link(line['id']) is not None) for line in finished]
             view['usage'] = meter.view() if meter else None
             view['agenda'] = agenda.view(Path(self.config_path).parent / 'agenda.json', now) if self.config_path else None
             view['day'] = day.view(Path(self.config_path).parent / 'turns.jsonl', now, items) if self.config_path else None

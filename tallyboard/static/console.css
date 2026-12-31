@@ -49,6 +49,20 @@ i { font-style: normal; }
 .lost #idleLink .dot { background: #c98422; }
 .m-idle #idle { display: block; }
 
+/* What got done today. The clock gives up some of its height, and stays put while the list turns its pages. */
+#idleToday { display: none; margin-top: 1.5vh; width: 56vw; }
+.has-done #idleToday { display: block; }
+.has-done #drift { top: 6vh; bottom: auto; }
+.has-done #idleClock { display: inline-block; font-size: 20vh; }
+.has-done #idleDate { display: inline-block; width: 22vw; margin: 0 0 2vh 2.5vw; line-height: 5.4vh; vertical-align: bottom; }
+.has-done #idleAgenda { margin-top: 1.5vh; }
+#idleToday .rh { margin: 0; padding: 1.5vh 0 1.2vh; border: 0; }  /* all of it turns the page: room for a finger */
+#idleToday .more { color: #85858e; }
+.fin { position: relative; margin-bottom: 1.3vh; padding-left: 7vw; font-size: 2.9vh; line-height: 3.8vh; max-height: 7.6vh; overflow: hidden; color: #a1a1aa; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.fin i { position: absolute; left: 0; top: 0; color: #85858e; }
+.fin b { font-weight: 500; color: #e4e4e7; }
+.night #idleToday { opacity: 0.5; }
+
 /* "Sua vez": sessions whose turn ended and now wait for you. Quiet on purpose. */
 #idleWait { position: absolute; right: 3.5vw; top: 9vh; width: 28.5vw; }
 #idleNew, #idleOld { display: none; }

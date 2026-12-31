@@ -24,7 +24,7 @@
       lost: 'no connection to the computer · reconnecting', connecting: 'connecting', online: 'online',
       s_active: 'active', s_agents: 'Agents', s_queue: 'Also in progress', s_recent: 'Recent', s_turn: 'Your turn',
       see_all: 'see all {n}', needs: 'Need an answer', only_done: 'Only finished', no_needs: 'Nothing to answer', no_done: 'Nothing here',
-      late: 'Still waiting for you', clear: 'Clear {n}', clear_sure: 'Tap again to clear {n}', close: 'Close', all_hint: 'Tap to open on the computer, hold to take off the list',
+      s_done: 'Finished today', late: 'Still waiting for you', clear: 'Clear {n}', clear_sure: 'Tap again to clear {n}', close: 'Close', all_hint: 'Tap to open on the computer, hold to take off the list',
       thinking: 'Thinking', command: 'Running a command', editing: 'Editing {a}', editing_files: 'Editing files', reading: 'Reading {a}', reading_files: 'Reading files',
       searching: 'Searching', web: 'Searching the web', subagent: 'Handing off to a sub-agent', connector: 'Using a connector', using: 'Using {a}',
       browser: 'Using the browser', chrome: 'Using Chrome', computer: 'Using the computer',
@@ -54,7 +54,7 @@
       lost: 'sem conexão com o computador · reconectando', connecting: 'conectando', online: 'online',
       s_active: 'ativos', s_agents: 'Agentes', s_queue: 'Também em andamento', s_recent: 'Recentes', s_turn: 'Sua vez',
       see_all: 'ver as {n}', needs: 'Precisam de resposta', only_done: 'Só terminaram', no_needs: 'Nada para responder', no_done: 'Nada aqui',
-      late: 'Ainda esperam você', clear: 'Limpar {n}', clear_sure: 'Toque de novo para limpar {n}', close: 'Fechar', all_hint: 'Toque para abrir no computador, segure para tirar da lista',
+      s_done: 'Entregas de hoje', late: 'Ainda esperam você', clear: 'Limpar {n}', clear_sure: 'Toque de novo para limpar {n}', close: 'Fechar', all_hint: 'Toque para abrir no computador, segure para tirar da lista',
       thinking: 'Pensando', command: 'Rodando um comando', editing: 'Editando {a}', editing_files: 'Editando arquivos', reading: 'Lendo {a}', reading_files: 'Lendo arquivos',
       searching: 'Procurando', web: 'Pesquisando na web', subagent: 'Delegando a um subagente', connector: 'Usando um conector', using: 'Usando {a}',
       browser: 'Usando o navegador', chrome: 'Usando o Chrome', computer: 'Usando o computador',
@@ -387,6 +387,18 @@
     return html;
   }
 
+  /* What got done today: when, which conversation, and what came of it. Beside a result the part of
+     a long name before its colon or dash is enough; alone it says it all, but for a closing "(v2)". */
+  function finishedHtml(rows, tz) {
+    var html = '', i, r, said;
+    for (i = 0; i < rows.length; i++) {
+      r = rows[i]; said = r.agent === 'claude' ? r.text || '' : dotted(r.agent_label || '', r.text);
+      html += '<div class="fin"' + touchAttr(r) + '><i>' + clock(r.at * 1000 + tz) + '</i><b>' + esc(r.text && r.title.split(/: | [\u2014\u2013-] | \(/)[0] || r.title.replace(/ \([^()]*\)?$/, '')) + '</b>' + (said ? ' ' + esc(said) : '') + '</div>';
+    }
+    return html;
+  }
+  function finishedOk(r) { return !!r && typeof r.title === 'string' && typeof r.at === 'number' && isFinite(r.at); }
+
   function validView(next) {
     if (!next || next.v !== 1 || !isFinite(next.now) || typeof next.now !== 'number' ||
         typeof next.rev !== 'string' || typeof next.build !== 'string' ||
@@ -414,7 +426,7 @@
   var api = {
     validView: validView, pad: pad, esc: esc, clock: clock, dateLine: dateLine, timer: timer, ago: ago, duration: duration,
     checksText: checksText, isNight: isNight, cue: cue, needs: needs, usageHtml: usageHtml, agendaHtml: agendaHtml, whenLabel: whenLabel, setLang: setLang, LANG: LANG, say: say, metaCells: metaCells, focusClock: focusClock,
-    headline: headline, stepNow: stepNow, planHtml: planHtml, nextUpHtml: nextUpHtml, dayHtml: dayHtml, dayText: dayText, untilLabel: untilLabel,
+    headline: headline, stepNow: stepNow, planHtml: planHtml, nextUpHtml: nextUpHtml, finishedHtml: finishedHtml, dayHtml: dayHtml, dayText: dayText, untilLabel: untilLabel,
     expireFraction: expireFraction, agentsHtml: agentsHtml, rowsHtml: rowsHtml, piles: piles
   };
   root.Tallyboard = api;
@@ -425,8 +437,10 @@
   var el = {}, ids = ['idleClock', 'idleDate', 'idleLinkText', 'drift', 'topClock', 'demoTag', 'fTagText', 'fDetail', 'usage', 'idleAgenda',
     'fHead', 'fWho', 'fTitle', 'fAsk', 'fPlan', 'nextUp', 'dayLine', 'dayText', 'dayBar', 'fReason', 'fRaw', 'fTime', 'fTimeLabel', 'fMeta', 'cActive', 'cWaiting', 'cWaitingCell', 'cDay',
     'agents', 'queue', 'queueHead', 'recent', 'recentHead', 'expireBar', 'rail', 'brand', 'awaiting', 'awaitHead',
-    'idleAwaiting', 'idleLate', 'lateCount', 'late', 'lateHead', 'lateMore', 'focus', 'idle', 'idleMore', 'awaitMore', 'allHint', 'needsHead', 'allNeeds', 'doneHead', 'allDone', 'allClear'];
+    'idleAwaiting', 'idleLate', 'lateCount', 'late', 'lateHead', 'lateMore', 'focus', 'idle', 'idleMore', 'awaitMore', 'allHint', 'needsHead', 'allNeeds', 'doneHead', 'allDone', 'allClear',
+    'todayHead', 'todayPage', 'todayRows'];
   var opened = false, openTimer = null, armed = null;  /* the whole list; what a second tap would clear */
+  var today = [], todayIds = '', todayTop = 0, todayFrom = 0;  /* what got done today; its page on show, and until which minute */
   var view = null, rev = null, build = null, offsetMs = 0, tzMs = 0, lastOk = 0, failures = 0, lost = false;
   function localTime() { return root.performance && typeof root.performance.now === 'function' ? root.performance.now() : Date.now(); }
   var loadedAt = localTime(), driftMinute = -1, lateMinute = -1, lastBrightness = null, bodyClass = '', xhr = null;
@@ -439,6 +453,7 @@
   function html(node, value) { if (node._h !== value) { node._h = value; node.innerHTML = value; } }
   function show(node, on) { var v = on ? '' : 'none'; if (node._d !== v) { node._d = v; node.style.display = v; } }
   function nowMs() { return localTime() + offsetMs; }
+  function minuteNow() { return Math.floor((nowMs() + tzMs) / 60000); }
 
   /* Fixed labels carry data-t="key" in the markup and are worded here. */
   var shownLang = null;
@@ -451,8 +466,8 @@
   function paintBody() {
     var mode = lost || !view ? 'idle' : view.mode;
     var cls = opened && view && !lost ? 'm-all' : 'm-' + (mode === 'blocked' && view.alert === 'ambient' ? 'wait' : mode) + (lost ? ' lost' : !view ? ' boot' : '') +
-      (view && view.demo ? ' demo' : '') + (view && isNight(nowMs() + tzMs) ? ' night' : '') + (view && !lost && view.awaiting && view.awaiting.length ? ' has-wait' : '') +
-      (view && !lost && view.overdue && view.overdue.length ? ' has-late' : '') +
+      (view && view.demo ? ' demo' : '') + (view && isNight(nowMs() + tzMs) ? ' night' : '') + (view && !lost && idleNew().length ? ' has-wait' : '') +
+      (view && !lost && view.overdue && view.overdue.length ? ' has-late' : '') + (!lost && today.length ? ' has-done' : '') +
       (mode === 'blocked' && view.focus && view.focus.reason_kind === 'input' ? ' k-input' : '') +
       (mode === 'done' && view.focus && view.focus.ask ? ' k-ask' : '') + (mode === 'running' && view.focus && view.focus.plan ? ' k-plan' : '');
     if (cls !== bodyClass) { bodyClass = cls; document.body.className = cls; }
@@ -498,13 +513,31 @@
     html(el.fMeta, meta);
   }
 
+  /* Already on the left, among what got done today: no need to say it twice. A question or a failure is other news. */
+  function told(item) {
+    return item.state === 'done' && !item.ask && today.some(function (r) { return r.id === item.id; });
+  }
+
   /* The idle screen has room for five new rows, or for three and an old question. */
-  function idleNew() { return (view.awaiting || []).slice(0, view.overdue && view.overdue.length ? 3 : 5); }
+  function idleNew() {
+    return (view.awaiting || []).concat(view.awaiting_more || []).filter(function (item) { return !told(item); }).slice(0, view.overdue && view.overdue.length ? 3 : 5);
+  }
+
+  /* Three at a time, because nobody reads a long list in passing: the newest, and the next three each
+     minute. The last page is filled up from the one before, so the screen does not jump. */
+  function pageNow() { return todayTop + Math.max(0, minuteNow() - todayFrom); }
+  function turnTo(page) { todayTop = page; todayFrom = minuteNow() + 1; }  /* stays for at least a whole minute */
+  function paintToday() {
+    var n = today.length, pages = Math.ceil(n / 3) || 1, page = pageNow() % pages, from = Math.max(0, Math.min(page * 3, n - 3));
+    html(el.todayRows, finishedHtml(today.slice(from, from + 3), tzMs));
+    text(el.todayHead, n ? L.s_done + ' · ' + n : '');
+    text(el.todayPage, pages > 1 ? fill(L.step, { a: page + 1, b: pages }) : '');
+  }
 
   /* A question nobody answered in a day comes back alone, and the next one a minute later:
      one can be read in passing, a list of ten is furniture. */
   function paintLate() {
-    var late = view.overdue || [], i = late.length ? Math.floor((nowMs() + tzMs) / 60000) % late.length : 0, row = rowsHtml(late.slice(i, i + 1), false);
+    var late = view.overdue || [], i = late.length ? minuteNow() % late.length : 0, row = rowsHtml(late.slice(i, i + 1), false);
     html(el.idleLate, row);
     text(el.lateCount, late.length > 1 ? fill(L.step, { a: i + 1, b: late.length }) : '');
     text(el.lateMore, el.lateCount.textContent);
@@ -529,7 +562,7 @@
   function countMore() {
     var all = piles(view), n = all.needs.length + all.done.length + all.late.length, hint = fill(L.see_all, { n: n });
     text(el.awaitMore, el.awaiting.childNodes && el.awaiting.childNodes.length + el.late.childNodes.length < n ? hint : '');
-    text(el.idleMore, idleNew().length + Math.min(1, all.late.length) < n ? hint : '');
+    text(el.idleMore, idleNew().length + Math.min(1, all.late.length) + all.done.filter(told).length < n ? hint : '');
   }
 
   function paintList() {
@@ -586,17 +619,17 @@
     if (view) {  /* the time comes from the computer: before its first answer there is none to show */
       text(el.idleClock, clock(shown));
       text(el.topClock, clock(shown));
-      text(el.idleDate, dateLine(shown));
+      text(el.idleDate, dateLine(shown).replace(/([^,]) /g, '$1\u00a0'));  /* beside a small clock it breaks after the comma, nowhere else */
     }
     text(el.idleLinkText, lost ? L.lost : !view ? L.connecting : L.online);
 
-    minute = Math.floor(shown / 60000);
+    minute = minuteNow();
     if (minute !== driftMinute) {  /* nudge the idle clock so no pixel sits lit for days */
       driftMinute = minute;
       el.drift.style.webkitTransform = el.drift.style.transform =
         'translate(' + Math.round((minute * 7 % 9 - 4) * root.innerWidth / 200) + 'px,' + Math.round((minute * 5 % 7 - 3) * root.innerHeight / 200) + 'px)';
     }
-    if (view && !holdTimer && minute !== lateMinute) { lateMinute = minute; paintLate(); }  /* never under a finger */
+    if (view && localTime() - downAt >= 3000 && minute !== lateMinute) { lateMinute = minute; paintLate(); paintToday(); }  /* never under a finger */
     nodes = document.getElementsByClassName('rt');
     for (i = 0; i < nodes.length; i++) {
       at = parseFloat(nodes[i].getAttribute('data-at'));
@@ -620,12 +653,17 @@
     offsetMs = next.now * 1000 - localTime();
     tzMs = (next.tz_offset_min || 0) * 60000;
     lastOk = localTime(); failures = 0; lost = false;
+    var rested = next.mode === 'idle' && !(view && view.mode === 'idle');
     view = next;
     if (next.lang !== shownLang) { shownLang = next.lang; setLang(next.lang); labels(); rev = null; lastUsage = lastAgenda = null; }
     var strip = usageHtml(next.usage, tzMs);
     if (strip !== lastUsage) { lastUsage = strip; el.usage.innerHTML = strip; }
     var plans = agendaHtml(next.agenda, nowMs(), tzMs);
     if (plans !== lastAgenda) { lastAgenda = plans; el.idleAgenda.innerHTML = plans; }
+    today = Array.isArray(next.finished) ? next.finished.filter(finishedOk) : [];
+    var listed = today.map(function (r) { return r.id; }).join();
+    if (listed !== todayIds || rested) { todayIds = listed; turnTo(0); rev = null; }  /* news, or back at rest: the first page, and "your turn" drawn again without it */
+    lateMinute = -1;  /* tick() draws it */
     html(el.nextUp, nextUpHtml(next.agenda, nowMs()));
     html(el.dayBar, dayHtml(next.day, next.agenda, nowMs()));
     el.idle.className = next.day && next.day.lanes ? 'l' + Math.min(3, next.day.lanes.length) : '';
@@ -674,11 +712,12 @@
   }
 
   /* Hold a "Sua vez" row to wave it away: it only leaves the list, nothing else changes. */
-  var holdTimer = null, heldAt = -1200;
-  function holdEnd() { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } }
+  var holdTimer = null, heldAt = -1200, downAt = -3000;  /* a finger the tablet forgot to lift counts as lifted after three seconds */
+  function holdEnd() { downAt = -3000; if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } }
   function holdStart(event) {
     var node = event.target, id = null;
     holdEnd();
+    downAt = localTime();
     if (opened) keepOpen();
     while (node && node !== document.body && !(id = node.getAttribute && node.getAttribute('data-aw'))) node = node.parentNode;
     if (!id || !view || !view.touch) return;
@@ -695,6 +734,7 @@
     if (localTime() - heldAt < 1200) return;  /* the click that ends a hold is not a tap */
     while (node && node !== document.body && !(id = node.getAttribute && node.getAttribute('data-id')) && !(act = node.getAttribute && node.getAttribute('data-do'))) node = node.parentNode;
     if (act === 'clear') return clearDone();
+    if (act === 'next') { turnTo(pageNow() + 1); return paintToday(); }
     if (act) return openList(act === 'open');
     if (!id || !view || !view.touch) return;
     node.className += ' tap';

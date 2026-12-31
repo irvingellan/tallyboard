@@ -223,3 +223,80 @@ test('the whole list keeps old questions apart, and clearing never takes one', (
   b.answer(crowd({ rev: '2', awaiting: [row('f1')], awaiting_more: [], overdue: [old('o1')] }));
   assert.doesNotMatch(b.nodes.get('allNeeds').innerHTML, /Nothing to answer/);
 });
+
+const job = (n, extra) => ({ id: 'j' + n, agent: 'claude', agent_label: 'Claude', title: 'Job ' + n, text: 'Did it', at: 1791230000 - n * 600, touch: true, ...extra });
+const jobs = n => Array.from({ length: n }, (_, i) => job(i + 1));
+const calm = extra => quietDesk({ overdue: [], ...extra });
+
+test('the idle screen lists what got done today, three at a time and the newest first', () => {
+  const b = browser(), shown = () => (b.nodes.get('todayRows').innerHTML.match(/Job \d+/g) || []).join() + ' ' + b.nodes.get('todayPage').textContent;
+  b.answer(calm({ finished: jobs(7) }));
+  assert.equal(b.context.document.body.className, 'm-idle has-done');
+  assert.equal(b.nodes.get('todayHead').textContent, 'Finished today · 7');
+  const seen = [];
+  for (let minute = 0; minute < 5; minute++) { seen.push(shown()); run(b, 1791230000 + minute * 60, 60, now => calm({ now, finished: jobs(7) })); }
+  assert.deepEqual(seen, ['Job 1,Job 2,Job 3 1 of 3', 'Job 1,Job 2,Job 3 1 of 3', 'Job 4,Job 5,Job 6 2 of 3', 'Job 5,Job 6,Job 7 3 of 3', 'Job 1,Job 2,Job 3 1 of 3']);
+  b.tap({ 'data-do': 'next' });
+  assert.equal(shown(), 'Job 5,Job 6,Job 7 3 of 3');
+  b.answer(calm({ now: 1791230302, finished: [job(0), ...jobs(7)] }));  // just finished: it is what you see
+  assert.equal(shown(), 'Job 0,Job 1,Job 2 1 of 3');
+  b.tap({ 'data-do': 'next' });
+  assert.equal(shown(), 'Job 3,Job 4,Job 5 2 of 3');
+  b.answer(calm({ now: 1791230304, finished: jobs(2) }));
+  assert.equal(shown(), 'Job 1,Job 2 ');
+  for (const none of [[], undefined, null, 'x', [null, {}, { at: 'x', title: 'y' }, { at: 5 }]]) {  // also a computer that was not updated yet
+    b.answer(calm({ now: 1791230306, finished: none }));
+    assert.equal(b.context.document.body.className, 'm-idle', JSON.stringify(none));
+    b.answer(calm({ now: 1791230306, finished: jobs(1) }));
+  }
+  b.advance(46000);
+  assert.equal(b.context.document.body.className, 'm-idle lost');
+});
+
+test('the page of finished work stays while a finger is on it, and for a whole minute after a tap asked for it', () => {
+  const b = browser(), page = () => b.nodes.get('todayPage').textContent, next = 1791230040;  // when the clock's next minute begins
+  b.answer(calm({ now: next - 60, finished: jobs(9) }));
+  b.answer(calm({ now: next + 59.5, finished: jobs(9) }));
+  assert.equal(page(), '1 of 3');
+  b.press({ 'data-id': 'j1' });
+  b.advance(700);
+  b.answer(calm({ now: next + 60.2, finished: jobs(9) }));
+  assert.equal(page(), '1 of 3');
+  b.release();
+  b.advance(1000);
+  assert.equal(page(), '2 of 3');
+  b.answer(calm({ now: next + 119, finished: jobs(9) }));
+  b.tap({ 'data-do': 'next' });
+  assert.equal(page(), '3 of 3');
+  b.answer(calm({ now: next + 179, finished: jobs(9) }));
+  assert.equal(page(), '3 of 3');
+  b.answer(calm({ now: next + 181, finished: jobs(9) }));
+  assert.equal(page(), '1 of 3');
+});
+
+test('a screen that comes back to rest starts from the newest work', () => {
+  const b = browser(), page = () => b.nodes.get('todayPage').textContent, at = minutes => 1791230000 + minutes * 60;
+  b.answer(view({ now: at(0), finished: jobs(9) }));  // the work that just finished has the whole screen for a while
+  b.answer(view({ now: at(3), finished: jobs(9) }));
+  b.answer(calm({ now: at(4), rev: '2', finished: jobs(9) }));
+  assert.equal(page(), '1 of 3');
+  b.answer(calm({ now: at(5.5), rev: '2', finished: jobs(9) }));
+  assert.equal(page(), '1 of 3');
+  b.answer(calm({ now: at(6), rev: '2', finished: jobs(9) }));
+  assert.equal(page(), '2 of 3');
+});
+
+test('work listed as done today is not repeated under "your turn", but a question or a failure is', () => {
+  const b = browser(), rows = () => (b.nodes.get('idleAwaiting').innerHTML.match(/data-aw="\w+/g) || []).map(x => x.slice(9)).join();
+  const desk = extra => crowd({ mode: 'idle', focus: null, ...extra }), done = (...ids) => ids.map((id, n) => job(n, { id }));
+  b.answer(desk({ finished: done('q1', 'x1') }));
+  assert.equal(rows() + b.nodes.get('idleMore').textContent, 'q1,f1,f2,f3,f4see all 7');
+  b.answer(desk({ finished: done('q1', 'x1', 'f1', 'f3') }));  // the same waiting sessions: only the list on the left grew
+  assert.equal(rows() + b.nodes.get('idleMore').textContent, 'q1,f2,f4,f5,x1');
+  b.answer(desk({ rev: '2', finished: done('f1', 'f3'), overdue: [old('o1')] }));
+  assert.equal(rows() + b.nodes.get('idleMore').textContent, 'q1,f2,f4see all 8');
+  b.answer(desk({ rev: '3', awaiting: [row('f1')], awaiting_more: [], finished: done('f1') }));
+  assert.equal(b.context.document.body.className, 'm-idle has-done');
+  b.tap({ 'data-id': 'f1' });
+  assert.equal(b.sent.pop(), '/api/focus?id=f1');
+});

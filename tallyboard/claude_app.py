@@ -4,11 +4,12 @@ Off unless config.json has "claude_app": true. The hook reports a session only
 while it is open, and the app ends every session when it restarts: a question
 nobody had answered yet left the board with it. The app itself keeps one file per
 conversation, and writes there what a finished turn still needs from you. This
-reads those files, never writes to them, and adds three things to the hook's word:
+reads those files, never writes to them, and adds four things to the hook's word:
 
 - a question, or something only you can do, stays listed until you answer;
 - what the agent needs shows even when its last line was not a question;
-- a scheduled task that only finished, or work that goes on by itself, is nobody's turn.
+- a scheduled task that only finished, or work that goes on by itself, is nobody's turn;
+- what a turn achieved, in the agent's own summary, for the list of what got done today.
 
 Each file also holds that conversation's settings and permissions. Only the few
 fields summary() names are kept. The agent's own words reach the tablet only with
@@ -56,12 +57,16 @@ def summary(raw, answers=True):
     need = _text(box.get('ask')) if last and box.get('afterUuid') == last else None
     if not need and judged and (turn.get('status_category') == 'blocked' or turn.get('asks_user') is True):
         need = _text(turn.get('needs_action')) or _text(turn.get('status_detail')) or '@waiting'
+    said = _text(_dict(raw.get('turnWrapUp')).get('description')) or last and box.get('afterUuid') == last and _text(box.get('recap'))
+    detail = _text(turn.get('status_detail')) if judged else None
+    if detail and not said and not detail.endswith('?'):  # terse, but about the result; a question is not one
+        said = detail if detail[1:2].isupper() else detail[0].upper() + detail[1:]
     return {
         'app': ident, 'cli': raw['cliSessionId'].strip(), 'title': _text(raw.get('title')), 'project': folder(raw.get('originCwd')),
-        'ended': None if raw.get('turnOpenAt') else parse_time(raw.get('lastTurnEdgeAt')),
+        'edge': parse_time(raw.get('lastTurnEdgeAt')), 'ended': None if raw.get('turnOpenAt') else parse_time(raw.get('lastTurnEdgeAt')),
         'archived': raw.get('isArchived') is True, 'over': judged, 'alone': bool(raw.get('scheduledTaskId')) or judged and turn.get('goes_on') is True,
         'needs': need if answers or not need else '@waiting',
-        'said': _text(_dict(raw.get('turnWrapUp')).get('description')) if answers else None,
+        'said': said or None if answers else None,
     }
 
 
@@ -70,6 +75,7 @@ class ClaudeApp:
         self.config, self.root, self.answers = config or {}, Path(root), answers
         self.keep = normalize_config(self.config)
         self.links = {}
+        self.about = []  # every conversation it knows, on the board or not: its name and what its last finished turn achieved
         self.files = {}  # path -> (its time and size, its few fields): only a file that changed is read again
 
     def chats(self, now):
@@ -93,7 +99,11 @@ class ClaudeApp:
         now = time.time() if now is None else now
         chats = {chat['app']: chat for chat in self.chats(now)}
         owner = {'dropin:claude:%s' % chat['cli']: name for name, chat in chats.items()}
-        out, mine, known = [], {}, {item['id'] for item in items}
+        self.links = {ident: ('claude://claude.ai/epitaxy/' + name,) for ident, name in owner.items()}
+        self.about = [{'id': 'dropin:claude:%s' % chat['cli'], 'agent': 'claude', 'agent_label': 'Claude', 'state': 'done', 'session_title': chat['title'], 'said': chat['said'],
+                       'ask': chat['needs'], 'awaiting': not chat['alone'], 'quiet': chat['alone'],
+                       'ended_at': chat['edge']} for chat in chats.values()]  # of one at work, when it started again: until then this was the news
+        out, known = [], {item['id'] for item in items}
         for item in items:
             name = owner.get(item['id']) or links.get(item['id'], ('',))[0].rsplit('/', 1)[-1]
             chat = chats.pop(name, None)
@@ -104,14 +114,14 @@ class ClaudeApp:
                     continue
                 ask = item['ask'] or chat['needs']
                 item = dict(item, awaiting=False, quiet=True) if chat['alone'] and not ask else dict(item, ask=ask)
+                if chat['said'] and chat['ended'] and chat['ended'] >= item['ended_at'] - 5:  # about this turn, not the one before
+                    item['said'] = clean(chat['said'], 220)
             out.append(item)
         for chat in chats.values():
             item = self.recall(chat, now)
             if item and item['id'] not in known:
                 known.add(item['id'])
                 out.append(item)
-                mine[item['id']] = ('claude://claude.ai/epitaxy/' + chat['app'],)
-        self.links = mine
         return out
 
     def recall(self, chat, now):

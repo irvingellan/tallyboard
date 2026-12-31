@@ -4,21 +4,33 @@ The Claude hook appends {"s": start, "e": end, "id": session} to
 <state-dir>/turns.jsonl (no text). Agents without a hook get their lines from
 Recorder, with "a" naming the agent. view() turns today's lines, plus whatever
 is running right now, into a few merged spans per agent for the idle screen.
+Finished lists the conversations that got real work done today.
 """
 import json
 import time
 from pathlib import Path
+
+from state import clean
 
 MAX_BYTES = 1024 * 1024
 JOIN_S = 120          # turns closer than this read as one stretch at arm's length
 MAX_SPANS = 96
 LANES = (('claude', 'Claude'), ('chatgpt', 'ChatGPT'), ('gemini', 'Gemini'))
 FAMILY = {'codex': 'chatgpt'}  # Codex threads and ChatGPT chats are one app and one plan
+REAL_WORK_S = 120     # a shorter turn is an answer, not a job
+DAWN_H = 6            # work finished at two in the morning belongs to the evening before
+MAX_FINISHED = 40
 
 
-def midnight(now):
+def midnight(now, hour=0, days=0):
     local = time.localtime(now)
-    return time.mktime((local.tm_year, local.tm_mon, local.tm_mday, 0, 0, 0, 0, 0, -1))
+    return time.mktime((local.tm_year, local.tm_mon, local.tm_mday - days, hour, 0, 0, 0, 0, -1))
+
+
+def dawn(now):
+    """When the working day that `now` belongs to began."""
+    start = midnight(now, DAWN_H)
+    return start if start <= now else midnight(now, DAWN_H, days=1)
 
 
 def _number(value):
@@ -57,6 +69,11 @@ def read_lines(path):
     return rows
 
 
+def turn_key(item):
+    """(agent, the short session id its turns are written under)"""
+    return item['agent'], item['id'].rsplit(':', 1)[-1][:8 if item['agent'] == 'claude' else 13]
+
+
 class Recorder:
     """Writes a line for each finished turn of an agent that has no hook of its own."""
 
@@ -70,7 +87,7 @@ class Recorder:
             if (item.get('source') != 'dropin' or item.get('state') not in ('done', 'failed') or item.get('agent') not in ('codex', 'chatgpt', 'gemini')
                     or not item.get('started_at') or not item.get('ended_at') or item['ended_at'] < item['started_at']):
                 continue
-            row = {'s': round(item['started_at']), 'e': round(item['ended_at']), 'id': item['id'].rsplit(':', 1)[-1][:13], 'a': item['agent']}
+            row = {'s': round(item['started_at']), 'e': round(item['ended_at']), 'id': turn_key(item)[1], 'a': item['agent']}
             key = (row['a'], row['id'], row['e'])
             if key not in self.known:
                 self.known.add(key)
@@ -81,6 +98,40 @@ class Recorder:
                     handle.write(''.join(fresh))
             except OSError:
                 pass
+
+
+class Finished:
+    """What got done today: one line per conversation, with its latest result.
+
+    The log says which conversations worked and until when. Their names and words come from
+    whoever knows them right now, and are kept in memory only: a result is gone from its
+    source as soon as the conversation's next turn starts."""
+
+    def __init__(self):
+        self.lines = {}
+
+    def view(self, path, now, items):
+        """-> [{'id', 'agent', 'agent_label', 'title', 'text', 'at'}], newest first. Of two items for one conversation the later counts."""
+        start, worked, ended, lines = dawn(now), {}, {}, {}
+        for row in read_lines(path):
+            key = row.get('a', 'claude'), row.get('id')
+            worked[key] = worked.get(key, 0) + row['e'] - row['s']  # a turn that stopped to ask left one row per part
+            if row.get('part') is not True:
+                if start <= row['e'] <= now + 60 and (key in ended or worked[key] >= REAL_WORK_S):
+                    ended[key] = row['e']
+                worked[key] = 0
+        known = {turn_key(item): item for item in items}
+        for key, at in ended.items():
+            line, item = self.lines.get(key), known.get(key)
+            name = item and clean(item.get('session_title') or item.get('title') or item.get('project'), 60)
+            if name and item['state'] not in ('failed', 'interrupted') and (item['awaiting'] or not item['quiet']):  # else a timer started it, or it broke off
+                told = clean(item['said'], 220) if item['ended_at'] and item['ended_at'] >= at - 5 else None  # not about an earlier turn
+                text = told or line and line['text']
+                line = {'id': item['id'], 'agent': item['agent'], 'agent_label': item.get('agent_label'), 'title': name, 'text': text, 'at': at} if text or not item['ask'] else None
+            if line:
+                lines[key] = line
+        self.lines = lines
+        return sorted(lines.values(), key=lambda line: -line['at'])[:MAX_FINISHED]
 
 
 def view(path, now, items=()):

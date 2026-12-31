@@ -192,3 +192,18 @@ test('a session that finishes behind five questions still rings', () => {
   assert.equal(fc.cue(before, fc.needs({ ...base, now: 1002, awaiting_more: [{ id: 'new', state: 'done', ended_at: 1001 }] })), 'turn');
   assert.equal(fc.cue(before, fc.needs({ ...base, now: 1002, awaiting_more: [{ id: 'old', state: 'done', ended_at: 50 }] })), null);
 });
+
+test('what got done today names the conversation and says what came of it', () => {
+  const row = extra => fc.finishedHtml([{ id: 'a', agent: 'claude', agent_label: 'Claude', title: 'Loja: página de ofertas', text: 'A página está no ar.', at: 43200, ...extra }], 0);
+  assert.equal(row(), '<div class="fin"><i>12:00</i><b>Loja</b> A página está no ar.</div>');
+  assert.match(row({ touch: true }), /class="fin" data-id="a"/);
+  assert.match(row({ text: null }), /<b>Loja: página de ofertas<\/b><\/div>/);  // nothing else says what it was about: the whole name
+  assert.match(row({ text: null, title: 'Loja (nova): ofertas (Opus 5.6)' }), /<b>Loja \(nova\): ofertas<\/b><\/div>/);
+  assert.match(row({ text: null, title: '(rascunho)' }), /<b>\(rascunho\)<\/b><\/div>/);
+  assert.match(row({ agent: 'chatgpt', agent_label: 'ChatGPT', text: null }), /<b>Loja: página de ofertas<\/b> ChatGPT</);
+  assert.match(row({ agent: 'codex', agent_label: 'Codex' }), /<b>Loja<\/b> Codex · A página está no ar\.</);
+  for (const [title, short] of [['🎸 Banda — PRINCIPAL (v2)', '🎸 Banda'], ['Painel – parte 2', 'Painel'], ['Nota (rascunho)', 'Nota'], ['Um título-comum', 'Um título-comum'], [': estranho', ': estranho']])
+    assert.ok(row({ title }).includes(`<b>${short}</b>`), title);
+  assert.equal(/<img|<b>x/.test(row({ title: '<img>', text: '<b>x' })), false);
+  assert.equal(fc.finishedHtml([], 0), '');
+});
